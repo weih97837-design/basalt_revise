@@ -50,8 +50,11 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
     const bool qb = n > 1 && !st.kv_q4;
     // the K norm + RoPE, the INT8 (or a resident FP16 batch window's) appends, the tail snapshot and the
     // indexer appends of the group's rows in one launch, the same bits
-    const bool fp16_batch = v_.batch_rec_ && !st.kv_int8 && !st.kv_k8v5 && st.kv_mode == 0;
+    const bool fp16_batch = v_.batch_rec_ && !st.kv_int8 && !st.kv_k8v5 && !st.kv_q4 && st.kv_mode == 0;
     const bool k8v5_batch = v_.batch_rec_ && st.kv_k8v5;
+    // a resident NVFP4 batch window: the fused q4 prelude below over the segments (each row's pools from its slot),
+    // then the segment attention; init_slots admits no other 4-bit cache
+    const bool fp4_batch = v_.batch_rec_ && st.kv_q4 && st.kv_fp4;
     const bool fused_pre = (((st.kv_int8 || fp16_batch) && !st.kv_rot && !st.kv_hybrid && !st.kv_q4) || k8v5_batch) &&
                            qsa_dec_fused_supported(s);
     // --kv q4_0 in the same prelude: the rotation and the Q4_0 pack live in that launch, so the layer stops paying
@@ -59,6 +62,11 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
     // cache keeps the per-token path, which writes the host copy.
     const bool fused_q4 = !fused_pre && st.kv_q4 && st.kv_rot && st.kv_mode == 0 && st.host.k_q4 == nullptr &&
                           qsa_dec_fused_supported(s);
+    // the per-token appends below take this session's pools: a batch window's rows are other slots' too
+    if (v_.batch_rec_ && st.kv_q4 && !(fp4_batch && fused_q4)) {
+        err = "verify: a batch window's 4-bit K/V must be resident NVFP4 on the fused QSA kernels";
+        return false;
+    }
     auto kv_post_args = [&] {
         QsaDecKvPost kp;
         kp.kcur = v_.kcur_; kp.vcur = v_.vcur_; kp.pos_k = pos_k;
@@ -310,11 +318,16 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
         stamp(l, 12);
         if (st.kv_k8v5) {
             qsa_decode_attn_seg_k8v5(v_.qcur_, seg_tab, v_.sel_, v_.step_, v_.cap_, s, v_.attn_scratch_, v_.attn_, n, cs);
+        } else if (fp4_batch) {
+            // the solo path's chunks (qsa_dec_attn mode 6) without the gate: the output is rotated back and gated below
+            chunk_attn = true;
+            qsa_dec_attn_seg(v_.qcur_, seg_tab, QsaSegKv::Nvfp4, v_.sel_, v_.step_, v_.cap_, s, v_.attn_scratch_, v_.attn_,
+                             n, cs);
         } else {
             gated_merge = true;
             attn_q8 = true;
-            qsa_dec_attn_seg(v_.qcur_, seg_tab, st.kv_int8, v_.sel_, v_.step_, v_.cap_, s, v_.attn_scratch_, v_.attn_, n, cs,
-                             v_.qfull_, v_.attn32_, v_.xq_);
+            qsa_dec_attn_seg(v_.qcur_, seg_tab, st.kv_int8 ? QsaSegKv::Int8 : QsaSegKv::Fp16, v_.sel_, v_.step_, v_.cap_, s,
+                             v_.attn_scratch_, v_.attn_, n, cs, v_.qfull_, v_.attn32_, v_.xq_);
         }
     } else {
     if (!qsaf_wide) {   // else on the selection's branch

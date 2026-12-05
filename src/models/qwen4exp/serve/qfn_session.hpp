@@ -4,6 +4,8 @@
 
 #include "qfn_engine.hpp"
 
+#include <limits>
+
 namespace basalt::models::qwen4exp::serve {
 
 class QfnSession final : public basalt::model::BatchSession {
@@ -15,7 +17,12 @@ public:
     basalt::model::Result prefill_chunk(const basalt::model::PrefillRequest& r) override;
     void end_prompt() override;
     void admissions_follow(bool more) override { e_.keep_own_ = more; }
-    int prefill_window_rows() const override { return 0; }
+    // A read beside decoding slots takes chunks of the grid with their rounds between (QfnEngine::between_rows); the
+    // chunks never run on a worker thread (reads_beside is false: the prompt path lends the expert cache the windows
+    // use), and a read with no slot decoding stays one part, as before.
+    int prefill_window_rows() const override { return e_.between_rows(); }
+    int prefill_alone_rows() const override { return 0; }
+    int prefill_beside_rows() const override { return std::numeric_limits<int>::max(); }
     basalt::model::Result prepare() override { return {}; }
     int batch_rows() const override;
     int round_rows(int slots) const override;

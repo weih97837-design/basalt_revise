@@ -126,6 +126,12 @@ struct Options : CommonOptions {
     /// result) goes through the verify windows, S tokens at a time, instead of the batched prompt path (0 = always
     /// the batched path)
     int64_t short_read = 64;
+    /// --serve: while other slots decode, a prompt is read in chunks that end at multiples of N tokens (absolute
+    /// positions), and the decoding slots' windows run between the chunks, so no decoder waits longer than one chunk
+    /// (the shared engine's `between` reads, continuous.md). Each chunk gives its expert-cache loan back before the
+    /// windows run. A multiple of 256 (the prompt path's grid); 0 = off: the read owns the card and the slots wait for
+    /// the whole prompt. One card only (a layer split or a peer prompt split reads a whole part as a pipeline).
+    int64_t prefill_between = 2048;
     /// The MTP's own window cap (0 = --spec): with --spec 6 --mtp-max-t 4 the long windows come from suffix matches.
     int mtp_max_t = 0;
     /// A control vector on the residual stream (basalt/kernels/cvec.hpp), with llama.cpp's flags: the

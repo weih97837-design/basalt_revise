@@ -16,7 +16,8 @@
 //   chunks and merge             qsa_dec_attn_seg
 //   commit (tail restore + appends)  native_qsa_indexer_commit_seg
 // A streamed slot (kv_mode 1, INT8) carries its residency map; a resident one a null map, which the resolve skips.
-// Rows are `steps`-indexed as in the single-sequence kernels (the row's own position and counts), INT8 or FP16 pools.
+// Rows are `steps`-indexed as in the single-sequence kernels (the row's own position and counts), INT8, FP16 or resident
+// NVFP4 pools (rotated: the query post rotates the queries, the caller rotates the attention output back and gates it).
 #pragma once
 
 #include "basalt/models/qwen4exp/kernels/kv_stream.hpp"
@@ -41,21 +42,31 @@ struct QsaSegSlot {
     int8_t *k_q = nullptr, *v_q = nullptr;            ///< INT8 codes
     uint16_t *k_scale = nullptr, *v_scale = nullptr;
     uint8_t *k_q80 = nullptr, *v_q51 = nullptr;       ///< K8V5 blocks, or null
+    uint8_t *k_q4 = nullptr, *v_q4 = nullptr;         ///< rotated NVFP4 blocks (kv_q4.hpp), or null
     int32_t* page_table = nullptr;
     KvHostPools host;                                 ///< the host copy; all null when resident
     KvStreamMap map;                                  ///< a streamed slot's residency map; null `ctl` when resident
     float *tail = nullptr, *dead = nullptr, *pooled = nullptr;
     float* tail_snap = nullptr;                       ///< ((idx_block - 1) * idx_dim) floats: the tail before the window
     int32_t* block_pos = nullptr;
-    int32_t max_cells = 0, pad = 0;
+    int32_t max_cells = 0;
+    int32_t kv_fp4 = 0;                               ///< k_q4 / v_q4 hold NVFP4 (E2M1 + E4M3/16), not Q4_0
 
     QSA_SEG_HD QsaAttnPools pools() const {
         QsaAttnPools p;
         p.k_pool = k_pool; p.v_pool = v_pool; p.k_q = k_q; p.v_q = v_q; p.k_scale = k_scale; p.v_scale = v_scale;
         p.k_q80 = k_q80; p.v_q51 = v_q51;
+        p.k_q4 = k_q4; p.v_q4 = v_q4; p.kv_fp4 = kv_fp4 != 0;
         p.page_table = page_table;
         return p;
     }
+};
+
+/// The K/V format of a batch window's segment attention (every slot of a window holds the same format).
+enum class QsaSegKv : int32_t {
+    Fp16 = 0,    ///< resident FP16 pools
+    Int8 = 1,    ///< INT8 codes + FP16 scale per 64 values, resident or streamed
+    Nvfp4 = 2,   ///< resident rotated NVFP4 blocks: the caller rotates the output back and gates it
 };
 
 struct QsaSeg {
@@ -97,8 +108,10 @@ void qsa_block_scores_seg_wide(const QsaSegTable& t, const float* q_idx, const i
 void kv_stream_resolve_seg(const QsaSegTable& t, const int32_t* ids, const int32_t* steps, int64_t cap,
                            const QsaShapes& s, void* stream);
 
-/// qsa_dec_attn over rows of different sequences (INT8 pools when `int8`, else FP16). Same outputs and scratch.
-void qsa_dec_attn_seg(const float* q, const QsaSegTable& t, bool int8, const int32_t* ids, const int32_t* steps,
+/// qsa_dec_attn over rows of different sequences, pools of format `kv`. Same outputs and scratch. NVFP4 keys are
+/// stored rotated, so with `kv` Nvfp4 the gate and q8_1 arguments must be null (the caller gates after the rotation
+/// back, as on the solo path).
+void qsa_dec_attn_seg(const float* q, const QsaSegTable& t, QsaSegKv kv, const int32_t* ids, const int32_t* steps,
                       int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream,
                       const float* q_full = nullptr, float* attn_gated = nullptr, void* xq = nullptr);
 

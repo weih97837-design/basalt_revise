@@ -6,7 +6,9 @@
 //                     indexer keys in order (native_qsa_indexer_append)
 //   qsa_dec_q_post    the query heads out of q_full with norm + RoPE, the indexer query heads with norm + RoPE
 //
-// INT8 K/V without rotation, or resident FP16 K/V in a batch window (qsa_dec_kv_post_supported).
+// INT8 K/V without rotation, resident FP16 K/V in a batch window, rotated K8V5, or resident rotated Q4_0 / NVFP4 (the
+// Walsh-Hadamard rotation of K and V in the same launch, kv_q4.hpp); qsa_dec_kv_post_seg takes each row's pools from
+// its slot (qsa_seg.hpp).
 #pragma once
 
 #include "basalt/models/qwen4exp/kernels/kv_stream.hpp"

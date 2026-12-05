@@ -359,7 +359,15 @@ int64_t QfnEngine::slot_read(int b, const basalt::model::PrefillRequest& r, std:
     }, read_window, read_prompt);
     sp.should_stop = nullptr;
     read_no_split_ = false;
-    return ok ? 0 : 1;
+    if (!ok) return 1;
+    // a grid chunk read with the other slots' rounds after it (between_rows): its loan goes back now, as before a short
+    // part's windows, so their windows run on the whole expert cache; the next chunk lends again (the same refill the
+    // prompt's end does, one chunk's worth of slots from RAM)
+    if (r.between && !window) {
+        QfnRead back(*this, nullptr, nullptr, 0);
+        if (!back.finish(e)) return 1;
+    }
+    return 0;
 }
 
 bool QfnEngine::read_windows_ok(int64_t a, int64_t b) const {
