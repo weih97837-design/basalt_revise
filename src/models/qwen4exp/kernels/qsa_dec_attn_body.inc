@@ -841,13 +841,18 @@ void qsa_dec_attn(const float* q, const QsaAttnPools& pools, const int32_t* ids,
     }
 }
 
-void qsa_dec_attn_seg(const float* q, const QsaSegTable& t, bool int8, const int32_t* ids, const int32_t* steps,
+void qsa_dec_attn_seg(const float* q, const QsaSegTable& t, QsaSegKv kv, const int32_t* ids, const int32_t* steps,
                       int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream,
                       const float* q_full, float* attn_gated, void* xq) {
     if (n_q <= 0) return;
     if (s.head_dim != HD || s.n_head != (int64_t) G * s.n_head_kv || cap <= 0 || !scratch || !ids || !steps ||
         n_q > 65535 || t.n_rows < n_q) {
         basalt::log::error("basalt", "qsa_dec_attn_seg: unsupported geometry, table or buffers");
+        std::exit(1);
+    }
+    // NVFP4 holds rotated keys and values: the merge's output is in the rotated domain, where the gate does not apply
+    if (kv == QsaSegKv::Nvfp4 && (q_full != nullptr || attn_gated != nullptr || xq != nullptr)) {
+        basalt::log::error("basalt", "qsa_dec_attn_seg: an NVFP4 window takes no gate (the caller gates after the rotation)");
         std::exit(1);
     }
     AttnArgs a;
@@ -862,7 +867,11 @@ void qsa_dec_attn_seg(const float* q, const QsaSegTable& t, bool int8, const int
     cudaStream_t st = (cudaStream_t) stream;
     a.xq = a.attn_gated != nullptr ? xq : nullptr;
     const dim3 grid((unsigned) a.n_chunks, (unsigned) s.n_head_kv, (unsigned) n_q);
-    if (int8) {
+    if (kv == QsaSegKv::Nvfp4) {   // qsa_dec_attn's mode 6 with each row's pools from its slot
+        constexpr size_t bytes = sizeof(ChunkSmem<6>);
+        opt_in<7>(attn_chunk_v2<6, true>, bytes);
+        launch_pdl(attn_chunk_v2<6, true>, grid, dim3(THREADS), bytes, st, a);
+    } else if (kv == QsaSegKv::Int8) {
         constexpr size_t bytes = sizeof(ChunkSmem<1>);
         opt_in<2>(attn_chunk_v2<1, true>, bytes);
         launch_pdl(attn_chunk_v2<1, true>, grid, dim3(THREADS), bytes, st, a);

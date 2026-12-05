@@ -474,6 +474,14 @@ private:
     int64_t pool_headroom() const { return bslot_ss.empty() || turns ? 0 : (int64_t) kGraphHeadroom; }   ///< device memory a pool keeps free for window graphs
     bool turns{};   ///< the slots exist but their K/V has no batch kernels: each slot's window is a solo window, in turn
     bool solo() const { return bslot_ss.empty(); }
+    /// The canonical chunk of a prompt read while other slots decode (--prefill-between): the shared engine reads such a
+    /// prompt a chunk at a time on the serving thread and runs the slots' rounds between the chunks (`between` reads), and
+    /// each chunk gives its expert-cache loan back at its end (slot_read), so the windows run on the whole cache. Slots
+    /// that batch their windows on one card only: a layer split and a peer prompt split read a whole part as a pipeline
+    /// over the cards, and slots taking turns bind the verifier's solo windows. 0: a read owns the card.
+    int between_rows() const {
+        return !solo() && !turns && stages.empty() && !split_ready && o.prefill_between > 0 ? (int) o.prefill_between : 0;
+    }
     bool draft_cells() const { return mtp_on && (batch_spec || solo()); }
     int df_read_sess = 0;   ///< the block drafter's session a prompt read commits to (its slot)
     basalt::model::Result solo_window(int b, const basalt::model::DecodeRequest& r);

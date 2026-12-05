@@ -20,7 +20,7 @@ Sizes are on the card. The layout, and how to build a pack: [model file](../mode
 ## Memory
 
 - **Context:** `--max-context`, default 8,192. The KV cache grows with it. `--kv fp16` (default), `int8` (half the VRAM), `q4_0`,
-  `k8v4` and the experimental `k8v5` (928 bytes per cell against `int8`'s 1,056 and `k8v4`'s 816) trade precision for VRAM
+  `nvfp4` (Q4_0's 144 bytes per cell and head, E4M3 scales per 16 values), `k8v4` and the experimental `k8v5` (928 bytes per cell against `int8`'s 1,056 and `k8v4`'s 816) trade precision for VRAM
   ([precision](../precision/qwen38-flash-next.md#measured-costs)).
 - **Experts:** the main card's cache holds the most routed ones, system RAM the rest, and an adaptive tier moves them as the
   conversation changes ([adaptive tier](../configuration/adaptive.md)).
@@ -51,6 +51,11 @@ Sizes are on the card. The layout, and how to build a pack: [model file](../mode
 - `--prefill auto` reads up to 16,384 tokens per chunk (32,768 for NVFP4). The CPU computes 0.6 of the prompt experts that stream
   (`--prefill-cpu-share`).
 - A fresh part of 64 tokens or fewer goes through decode windows (`--short-read`).
+- While other slots decode on one card, a prompt is read in chunks of 2,048 tokens (`--prefill-between N`, a multiple of 256;
+  `0` reads the whole prompt with the slots waiting) and their windows run between the chunks, about a third of the card's
+  time, so a decoder waits at most one chunk. Each chunk gives its expert-cache loan back before the windows (a refill from RAM
+  per chunk). A chunk reads the prompt path's grid, not the whole part: its K/V can round differently from the same prompt read
+  alone, as any other chunking does.
 - With `gpu-mode peer`, a long prompt is read as a pipeline over the cards ([GPUs](../configuration/gpus.md#peer-mode)).
 - Prompts beside decoding slots: [running](../running.md#prompts-beside-decoding-slots).
 
@@ -66,9 +71,11 @@ and prose least.
 Slots come from the elastic KV: it serves several requests at once with no setting, up to its most slots, and `--max-running N` caps them
 ([running](../running.md#concurrent-requests)). A start whose KV is not elastic (a layer split,
 `--kv-resident`, `--vram-elastic`, a context the elastic base covers) runs one slot, and `--max-running N` gives it N, each holding
-the whole context. Every `--kv` format serves its slots: `fp16` (resident) and `int8` run the slots' rows in shared windows, the rotated 4-bit
-formats (`q4_0`, `nvfp4`) and `k8v4`/`k8v5` have no shared-window attention kernel yet, so their slots take turns on the single-stream
-window (about a tenth below one stream's speed in total, not a gain from more streams). A slot backs the KV cells its conversation
+the whole context. Every `--kv` format serves its slots: `fp16` (resident), `int8`, `k8v5` and `nvfp4` (resident) run the slots' rows
+in shared windows (`nvfp4` appends each row's rotated cells into its own slot's pools in the fused prelude and reads them with the
+single-stream window's mode-6 chunks, so a row's bits are its solo window's). `q4_0` and `k8v4` have no shared-window attention kernel
+yet, so their slots take turns on the single-stream window (about a tenth below one stream's speed in total, not a gain from more
+streams). A slot backs the KV cells its conversation
 holds (its running state and as many cells again as it has, from the expert cache), an idle conversation's KV moves to RAM when
 a slot needs its room, and the slots share one set of single-stream window graphs. Rounds of
 several slots draft only where the rounds measured more tokens a second that way (continuous batching's `SpecPolicy`).

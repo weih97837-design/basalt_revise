@@ -55,7 +55,8 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
         return false;
     }
     std::fill_n(h_qseg_, basalt::kernels::kQsaSegMaxRows + kVerifyMaxT, QsaSeg{});
-    // the QSA chain's segment kernels need unrotated INT8 K/V in every slot, resident or streamed (--kv-resident)
+    // the QSA chain's segment kernels need INT8 or K8V5 K/V in every slot, resident or streamed (--kv-resident), or
+    // resident FP16 or NVFP4
     if (!(qsa_dec_fused_supported(s))) {
         err = "verify: batch windows need the native QSA kernels";
         return false;
@@ -67,13 +68,22 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
         for (int64_t m = 0; m < l; ++m) qi += is_qsa_layer(*g_, m) ? 1 : 0;
         for (SessionState* x : slots) {
             const QsaState& st = x->qsa_states[qi];
-            if (st.kv_mode > 1 || (st.kv_rot && !st.kv_k8v5) || st.kv_hybrid || st.kv_q4) {
-                err = "verify: batch windows need INT8, K8V5 or resident FP16 K/V";
+            // NVFP4 (rotated 4-bit with E4M3 scales) batches resident; Q4_0 and K8V4 have no segment kernels
+            const bool fp4 = st.kv_q4 && st.kv_fp4;
+            if (st.kv_mode > 1 || (st.kv_rot && !st.kv_k8v5 && !fp4) || st.kv_hybrid || (st.kv_q4 && !fp4)) {
+                err = "verify: batch windows need INT8, K8V5, resident NVFP4 or resident FP16 K/V";
                 return false;
             }
-            // FP16 is supported by the batch chain only resident: the streamed resolve copies INT8 or K8V5 pools.
+            // FP16 and NVFP4 are supported by the batch chain only resident: the streamed resolve copies INT8 or K8V5
+            // pools.
             if (!st.kv_int8 && !st.kv_k8v5 && st.kv_mode != 0) {
-                err = "verify: a batch window's FP16 K/V must be resident (drop --kv-resident)";
+                err = fp4 ? "verify: a batch window's NVFP4 K/V must be resident (drop --kv-resident)"
+                          : "verify: a batch window's FP16 K/V must be resident (drop --kv-resident)";
+                return false;
+            }
+            // the window appends NVFP4 cells only in the fused post (qsa_dec_kv_post_seg), which has no host copy to keep
+            if (fp4 && st.host.k_q4 != nullptr) {
+                err = "verify: a batch window's NVFP4 K/V keeps no host copy";
                 return false;
             }
             if ((st.kv_int8 || st.kv_k8v5) && st.kv_mode == 1 && st.n_slots < basalt::kernels::kKvStreamMinSlots) {
@@ -118,6 +128,7 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
                 QsaSegSlot& e = hs[(size_t) i];
                 e.k_pool = st.k_pool; e.v_pool = st.v_pool; e.k_q = st.k_q; e.v_q = st.v_q;
                 e.k_scale = st.k_scale; e.v_scale = st.v_scale; e.k_q80 = st.k_q80; e.v_q51 = st.v_q51;
+                if (st.kv_q4) { e.k_q4 = st.k_q4; e.v_q4 = st.v_q4; e.kv_fp4 = st.kv_fp4 ? 1 : 0; }
                 e.page_table = st.page_table; e.host = st.host;
                 if (st.kv_mode == 1) e.map = st.map;   // a resident slot keeps the null map the resolve skips
                 e.tail = st.idx_tail; e.dead = st.idx_dead; e.pooled = st.idx_pooled;
