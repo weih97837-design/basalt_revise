@@ -121,6 +121,8 @@ void usage() {
                  "                       the conversation checkpoint (a trailing effort turn; default -1 = off)\n"
                  "  --short-read N       --serve: read at most N fresh text tokens through the decode windows instead\n"
                  "                       of the batched prompt path (default 64, 0 = off)\n"
+                 "  --prefill-between N  --serve: while other slots decode, read a prompt in chunks of N tokens\n"
+                 "                       with their windows between (default 2048, a multiple of 256; 0 = off)\n"
                  "  --suffix-draft N     prompt lookup: draft from an earlier repeat of the last N+ tokens of context\n"
                  "                       when it pays (default 3; 0 = MTP only)\n"
                  "  --spec N             speculative decoding: verify windows of at most N tokens (the last accepted\n"

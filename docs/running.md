@@ -39,11 +39,11 @@ takes an unowned one first; with every slot owned, the session's own least recen
 
 ### Prompts beside decoding slots
 
-A prompt of up to 16,384 tokens is read at once, and the slots wait a few seconds. A longer one is read beside them, on its own thread,
-while the slots keep decoding. A short request that arrives meanwhile goes first at the end of the current chunk.
-When the card has free memory for the read's buffers, the read keeps them outside the expert cache, which leaves the
-decoding slots' experts where they are, so it does not change their replies. On a card without that room the read
-borrows the cache's last slots, and a reply decoding beside it can then differ by near-ties.
+On Flash-Next with one card, a prompt that arrives while other slots decode is read in chunks of 2,048 tokens
+(`--prefill-between N`), and the decoding slots' windows run between the chunks, so none of them waits longer than one chunk.
+Each chunk borrows the expert cache's last slots and gives them back before the windows run, so the windows see the whole cache.
+A short request that arrives meanwhile goes first at the end of the current chunk. With `--prefill-between 0`, a layer split or
+a peer prompt split, the prompt is read at once and the slots wait for it.
 
 ## The console log
 

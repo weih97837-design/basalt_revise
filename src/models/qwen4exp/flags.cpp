@@ -78,6 +78,14 @@ bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& co
         }
     }
     else if (a == "--short-read") o.short_read = std::max(0LL, std::atoll(args.next("--short-read")));
+    else if (a == "--prefill-between") {
+        const long long v = std::atoll(args.next("--prefill-between"));
+        if (v < 0 || v % 256 != 0) {
+            basalt::log::error("basalt", "--prefill-between: 0 (off) or a multiple of 256 tokens");
+            { code = 2; return true; }
+        }
+        o.prefill_between = v;
+    }
     else if (a == "--suffix-draft") o.suffix_draft = std::max(0, std::atoi(args.next("--suffix-draft")));
     else if (a == "--drafter") {
         o.drafter = args.next("--drafter");
