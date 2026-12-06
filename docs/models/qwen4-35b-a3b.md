@@ -46,8 +46,9 @@ frames a second; `--video-max-tokens` sets another budget, up to 262,144. Qwen's
 
 ## Memory and cards
 
-- **One card:** on a 32 GB card every expert is resident, and the n-gram table's rows are read from the SSD as they
-  are needed.
+- **One card:** on a 32 GB card every expert is resident. The n-gram table goes to RAM at start when the machine's RAM
+  is at least twice the model file (96 GB holds it), so no window waits on SSD reads; otherwise, or with
+  `--ple-io direct`, its rows are read from the SSD as they are needed.
 - **16 GB cards:** the experts that do not fit stay in RAM in the shared expert tier, with the adaptive swaps placing the
   ones a conversation uses. On an RTX 5060 Ti alone (`"gpu": "1"`), 13.7 GiB on the card and 6.0 GiB of experts in RAM
   (17.5 GB page-locked), the expert cache hits 99.5% of routed experts; drafting, images, video, tools and parallel slots
