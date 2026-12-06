@@ -53,8 +53,8 @@ Sizes are on the card. The layout, and how to build a pack: [model file](../mode
 - A fresh part of 64 tokens or fewer goes through decode windows (`--short-read`).
 - While other slots decode on one card, a prompt is read in chunks of 2,048 tokens (`--prefill-between N`, a multiple of 256;
   `0` reads the whole prompt with the slots waiting) and their windows run between the chunks, about a third of the card's
-  time, so a decoder waits at most one chunk. Each chunk gives its expert-cache loan back before the windows (a refill from RAM
-  per chunk). A chunk reads the prompt path's grid, not the whole part: its K/V can round differently from the same prompt read
+  time, so a decoder waits at most one chunk. The chunks keep their buffers in VRAM of their own when the card has room, so no expert leaves the cache;
+  without room each chunk lends cache slots and gives them back before the windows (a refill from RAM per chunk). A chunk reads the prompt path's grid, not the whole part: its K/V can round differently from the same prompt read
   alone, as any other chunking does.
 - With `gpu-mode peer`, a long prompt is read as a pipeline over the cards ([GPUs](../configuration/gpus.md#peer-mode)).
 - Prompts beside decoding slots: [running](../running.md#prompts-beside-decoding-slots).
