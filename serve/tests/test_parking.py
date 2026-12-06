@@ -371,10 +371,10 @@ class Setting(unittest.TestCase):
 
     def test_the_floor_is_the_highest_reserve_and_a_margin_and_the_start_line_says_so(self):
         (budget, floor), line = self.plan(20000, self.services())
-        self.assertEqual((budget, floor), (20000, 9216))
+        self.assertEqual((budget, floor), (20000, 3072))
         self.assertIn("up to 20000 MiB", line)
-        self.assertIn("under 9216 MiB", line)
-        self.assertEqual(self.plan(20000, self.services(reserve=16384))[0], (20000, 17408))
+        self.assertIn("under 3072 MiB", line)
+        self.assertEqual(self.plan(20000, self.services(reserve=8192))[0], (20000, 9216))
 
     def test_a_setting_that_cannot_work_stops_the_start(self):
         self.assertIn("0 (off) or more", self.refused(-1, self.services()))
