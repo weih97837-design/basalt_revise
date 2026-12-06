@@ -161,7 +161,9 @@ bool QfnRead::lend(int64_t tokens, std::string& e, int64_t chunk, int64_t head) 
         // lies.  (The loan's guard, `move_routed_below`, needs the adaptive tier's usage table, which does not exist
         // when every expert is resident - the same case in which the card has room.)  One prompt path only: with
         // stages the read is exclusive and lends as idle.
-        if (!keep_loan && beside_ && rt_.pf_parts.size() == 1) {
+        // (a between chunk likewise: the windows after it then need no refill of a loan, and its layout stays for the
+        // next chunk)
+        if (!keep_loan && (beside_ || between_) && rt_.pf_parts.size() == 1) {
             const basalt::core::OnDevice on_own(p.dev);
             // the exact bytes of this chunk's layout at the ring depth set above (`part_slots` rounds them to slots)
             const uint64_t need = basalt::prefill::Prefill::bytes_needed(rt_.g, *p.ses, want);
@@ -186,9 +188,9 @@ bool QfnRead::lend(int64_t tokens, std::string& e, int64_t chunk, int64_t head) 
                 if (kept) {
                     p.own = ptr;
                     p.own_bytes = need;
-                    basalt::log::info("basalt batch", "a read beside the decoding slots keeps its buffers in %.2f "
+                    basalt::log::info("basalt batch", "a read %s the decoding slots keeps its buffers in %.2f "
                                          "GiB of memory of its own and lends no cache slot",
-                                      (double) need / 1073741824.0);
+                                      beside_ ? "beside" : "between", (double) need / 1073741824.0);
                 }
             }
             if (p.own != nullptr) {   // the region holds this chunk: the layout sits on it

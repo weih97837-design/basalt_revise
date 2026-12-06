@@ -18,6 +18,12 @@ public:
     bool read(int64_t a0, int64_t b0, const std::function<void(int64_t)>& progress, std::string& e);
     /// The prompt is read: every lent slot gets its expert back and the memory of its own goes.
     bool finish(std::string& e);
+    /// A chunk read with the other slots' windows after it (--prefill-between): its buffers go in memory of their own when
+    /// the card has room, as a read beside the slots does, so no expert leaves the cache for it.
+    void set_between(bool on) { between_ = on; }
+    /// A between chunk is read: a loan (when the card had no room) goes back, so the windows after it see the whole cache;
+    /// memory of its own stays for the next chunk (finish gives it back at the prompt's end).
+    bool give_back(std::string& e) { return refill(e); }
 
     struct SplitPlan { int64_t chunk = 0, head = 0; int stages = 0; std::vector<int> cuts; };
 
@@ -39,6 +45,7 @@ private:
     std::function<void(int64_t)> progress_;
     bool ov_copied = false;
     bool beside_ = false;
+    bool between_ = false;
     int64_t resumed_chunk = 0;
 };
 

@@ -346,6 +346,7 @@ int64_t QfnEngine::slot_read(int b, const basalt::model::PrefillRequest& r, std:
     };
     const auto read_prompt = [&] {
         QfnRead rd(*this, &view, ids, last);
+        rd.set_between(r.between);
         const bool ok = rd.read(r.pos, r.pos + r.n_tokens, [&](int64_t done) { if (r.progress) r.progress((int) (done - r.pos)); }, e);
         // the read advanced the PLE hash's token window on the view: it is the slot's
         slot.ple_prev[0] = view.ple_prev[0];
@@ -359,12 +360,12 @@ int64_t QfnEngine::slot_read(int b, const basalt::model::PrefillRequest& r, std:
     sp.should_stop = nullptr;
     read_no_split_ = false;
     if (!ok) return 1;
-    // a grid chunk read with the other slots' rounds after it (between_rows): its loan goes back now, as before a short
-    // part's windows, so their windows run on the whole expert cache; the next chunk lends again (the same refill the
-    // prompt's end does, one chunk's worth of slots from RAM)
+    // a grid chunk read with the other slots' rounds after it (between_rows): a loan (the card had no room for the chunk's
+    // buffers of their own) goes back now, as before a short part's windows, so their windows run on the whole expert
+    // cache, and the next chunk lends again; buffers of their own stay laid out for the next chunk (read_finish frees them)
     if (r.between && !window) {
         QfnRead back(*this, nullptr, nullptr, 0);
-        if (!back.finish(e)) return 1;
+        if (!back.give_back(e)) return 1;
     }
     return 0;
 }
