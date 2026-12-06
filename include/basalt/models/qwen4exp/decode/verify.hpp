@@ -641,6 +641,8 @@ private:
     int32_t* h_pos_ = nullptr;   int32_t* m_pos_ = nullptr;     // T * n_head
     int32_t* h_commit_ = nullptr; int32_t* m_commit_ = nullptr; // [n_keep, n_keep-1, pos_0 .. pos_{T-1}]
     float* h_ple_ = nullptr;     float* m_ple_ = nullptr;       // T * n_embd
+    std::vector<uint32_t> bple_rows_;   // a zero-doorbell batch window's PLE rows, gathered after its launch (run_slot_segs)
+    int bple_n_ = 0;                    // its tokens (0: none pending)
     int32_t* h_out_ = nullptr;   int32_t* m_out_ = nullptr;     // T argmax ids
     int32_t* h_q_ = nullptr;     int32_t* m_q_ = nullptr;       // the probe's tokens: the window's drafts
     float* h_qp_ = nullptr;      float* m_qp_ = nullptr;        // the probe's probabilities
