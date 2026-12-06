@@ -1541,7 +1541,8 @@ Flow SessionRequest::read_to(int64_t to) {
                 if (r.ok() && grid > 0 && at < text_end && yield_admission()) return Flow::quit;
                 if (r.ok() && at < text_end && !beside) {
                     if (!prompt_decode_windows(start, [&] { return rt_.prompt_window_ready(); },
-                                               [&] { return rt_.next_batch_window(); })) return Flow::error;
+                                               [&] { return rt_.next_batch_window(); },
+                                               rt_.session().prefill_window_share())) return Flow::error;
                     if (!rt_.drain_split_pipeline()) return Flow::error;
                     if (runtime_.halted()) { cancelled = true; return Flow::quit; }
                     continue;   // the synchronized chunk already reported its progress

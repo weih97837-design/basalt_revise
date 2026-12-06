@@ -86,6 +86,14 @@ bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& co
         }
         o.prefill_between = v;
     }
+    else if (a == "--prefill-between-share") {
+        const double f = std::strtod(args.next("--prefill-between-share"), nullptr);
+        if (!(f >= 0.05 && f <= 4.0)) {
+            basalt::log::error("basalt", "--prefill-between-share: F must be in [0.05, 4.0]");
+            { code = 2; return true; }
+        }
+        o.prefill_between_share = f;
+    }
     else if (a == "--suffix-draft") o.suffix_draft = std::max(0, std::atoi(args.next("--suffix-draft")));
     else if (a == "--drafter") {
         o.drafter = args.next("--drafter");
