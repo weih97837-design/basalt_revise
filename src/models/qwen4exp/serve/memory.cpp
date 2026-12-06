@@ -1,4 +1,5 @@
 // src/models/qwen4exp/serve/memory.cpp - memory operations for the persistent engine.
+#include "basalt/models/qwen4exp/kernels/loop.hpp"
 #include "basalt/core/gpu_mem_info.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "qfn_engine.hpp"
@@ -116,7 +117,8 @@ bool QfnEngine::vram_command(const std::string& cmd, std::string& e, bool for_sl
     const int64_t want_free = (int64_t) reserve << 20, mapped = xcache.mapped_bytes();
     const int64_t before = xcache.slots();
     // what stays at least: the prompt path's smallest loan (256 tokens) and the 128 slots it must leave
-    const int64_t floor_slots = std::min<int64_t>(xcache.full_slots(),
+    // (--loop: the whole cache, which runs only with every expert in VRAM)
+    const int64_t floor_slots = basalt::kernels::loop_plan().on() ? xcache.full_slots() : std::min<int64_t>(xcache.full_slots(),
         128 + (pf_parts.empty() || pf_parts[0].first < 0 ? 0 : part_slots(pf_parts[0], 256)));
     std::string note;
     if ((int64_t) free_b < want_free) {

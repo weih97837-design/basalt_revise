@@ -1,4 +1,5 @@
 // basalt/program/serve/loans.cpp - see loans.hpp.
+#include "basalt/models/qwen4exp/kernels/loop.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "loans.hpp"
 
@@ -53,6 +54,12 @@ std::vector<int64_t> chunk_list(int64_t tokens, int64_t chunk, int64_t head) {
 int64_t plan_lend(int64_t& chunk, const basalt::core::ExpertCache& xc, const basalt::core::ModelGeometry& g,
                   const basalt::core::SessionState& ss, bool prefill_auto, int64_t auto_ceiling, int auto_lend_pct) {
     const auto slots_for = [&](int64_t cells) { return lend_slots(xc, g, ss, cells); };
+    // --loop runs only with every expert in VRAM: no loan; the prompt reads in its own buffers, chunks of 4096 at most
+    // (the loop's scratch keeps two FP32 copies of the chunk's residual)
+    if (basalt::kernels::loop_plan().on()) {
+        chunk = std::min<int64_t>(chunk, 4096);
+        return 0;
+    }
     if (prefill_auto) {
         // The scan bisects on the 256-token grid `request_chunk` rounds to: `bytes_needed` is a sum of (T x positive
         // constant) terms plus a max of such sums, so it rises monotonically with T and so does every test below.

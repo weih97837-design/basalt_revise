@@ -1,4 +1,5 @@
 // src/models/qwen4exp/serve/kv.cpp - kv operations.
+#include "basalt/models/qwen4exp/kernels/loop.hpp"
 #include "basalt/core/gpu_mem_info.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "qfn_engine.hpp"
@@ -8,6 +9,8 @@ namespace basalt::models::qwen4exp::serve {
 // the expert cache never shrinks below the slots the prompt path's smallest loan needs (a 256-token chunk, and
 // the 128 slots a loan leaves), so the next prompt can always be read
 int64_t QfnEngine::cache_floor_slots() {
+    // --loop runs only with every expert in VRAM: the cache is never shrunk, and a request whose KV does not fit waits
+    if (basalt::kernels::loop_plan().on()) return xcache.full_slots();
     if (pf_parts.empty() || pf_parts[0].first < 0) return 0;
     const int64_t k = part_slots(pf_parts[0], 256);
     int64_t f = k + 128;
