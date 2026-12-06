@@ -26,7 +26,6 @@ using namespace verify_detail;
 bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& err) {
     const OnDevice on_device(device_);
     if (g_ == nullptr || ss_ == nullptr) { err = "verify: init_slots before init"; return false; }
-    if (basalt::kernels::loop_plan().on()) { err = "verify: --loop runs one slot (no batch windows)"; return false; }
     if (slots.empty() || (int) slots.size() > basalt::kernels::kMaxBatchSlots) {
         err = "verify: init_slots needs 1.." + std::to_string(basalt::kernels::kMaxBatchSlots) + " sessions";
         return false;
@@ -68,11 +67,23 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
         err = "verify: batch windows need the native QSA kernels";
         return false;
     }
-    batch_stream_ = false;
-    for (int64_t l = lb_; l < le_; ++l) {
-        if (!is_qsa_layer(*g_, l)) continue;
+    // the stage's QSA runs as (layer, QSA ordinal): the layers [lb, le), or with --loop every step of the schedule, each
+    // run with a state of its own (the ordinal counts the QSA runs before it)
+    std::vector<std::pair<int64_t, int64_t>> qruns;
+    {
+        const basalt::kernels::LoopPlan& lp = basalt::kernels::loop_plan();
         int64_t qi = 0;
-        for (int64_t m = 0; m < l; ++m) qi += is_qsa_layer(*g_, m) ? 1 : 0;
+        for (int64_t m = 0; m < lb_; ++m) qi += is_qsa_layer(*g_, m) ? 1 : 0;
+        const int64_t i0 = lp.on() ? 0 : lb_, i1 = lp.on() ? lp.steps() : le_;
+        for (int64_t i = i0; i < i1; ++i) {
+            const int64_t l = lp.on() ? lp.step_layer(i) : i;
+            if (!is_qsa_layer(*g_, l)) continue;
+            qruns.push_back({l, qi++});
+        }
+    }
+    batch_stream_ = false;
+    for (const auto& run : qruns) {
+        const int64_t qi = run.second;
         for (SessionState* x : slots) {
             const QsaState& st = x->qsa_states[qi];
             // NVFP4 (rotated 4-bit with E4M3 scales) batches resident; Q4_0 and K8V4 have no segment kernels
@@ -127,10 +138,8 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
         basalt::core::device_copy(d_ple_slots_, ph.data(), (size_t) S * sizeof(float*), cudaMemcpyHostToDevice);
         d_qslots_.assign((size_t) nQ, nullptr);
         QsaSegSlot* dev = (QsaSegSlot*) ((uint8_t*) d + b5);
-        for (int64_t l = lb_; l < le_; ++l) {
-            if (!is_qsa_layer(*g_, l)) continue;
-            int64_t qi = 0;
-            for (int64_t m = 0; m < l; ++m) qi += is_qsa_layer(*g_, m) ? 1 : 0;
+        for (const auto& run : qruns) {
+            const int64_t qi = run.second;
             std::vector<QsaSegSlot> hs((size_t) S);
             for (int64_t i = 0; i < S; ++i) {
                 const QsaState& st = slots[(size_t) i]->qsa_states[qi];

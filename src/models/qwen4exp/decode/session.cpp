@@ -367,6 +367,7 @@ void prompt_session_clear(SessionState& s, const ModelGeometry& g, void* stream)
 bool session_copy_state(SessionState& dst, const SessionState& src, const ModelGeometry& g, int64_t layer_lo,
                         int64_t layer_hi, int64_t cell0, int64_t cell1, const DeviceCopy& copy, std::string& err,
                         const DeviceCopy2D& copy_2d) {
+    if (layer_hi < 0 || layer_hi >= g.n_layers) layer_hi = g.n_steps();   // the whole forward (--loop: its runs)
     const int64_t I = std::max<int64_t>(g.qsa_interval, 1);
     const int64_t g0 = layer_lo - layer_lo / I, g1 = layer_hi - layer_hi / I;   // the GDN ordinals of the range
     const int64_t q0 = layer_lo / I, q1 = layer_hi / I;                         // and the QSA ones

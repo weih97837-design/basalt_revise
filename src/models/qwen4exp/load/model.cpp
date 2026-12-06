@@ -170,7 +170,6 @@ int model(Context& context) {
             return 2;
         }
         g.loop_extra = (int64_t) (lp.passes - 1) * (lp.core_end - lp.core_start);
-        o.batch = 0;   // one slot: requests run one at a time (the batch windows do not take a loop)
         if (o.conversation_cache_mib > 0 || o.conversation_cache_disk_mib > 0) {
             basalt::log::warn("basalt generate", "--loop: conversation caching is off (its snapshots do not hold the loop's states)");
             o.conversation_cache_mib = 0;

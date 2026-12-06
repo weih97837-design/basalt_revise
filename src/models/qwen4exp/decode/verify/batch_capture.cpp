@@ -105,17 +105,27 @@ bool Verifier::capture_commit_batch(int R, std::string& err) {
             ga.C = (int) C; ga.h_k = (int) g.ssm_k_heads; ga.h_v = (int) HV; ga.n_rows = (int) std::min<int64_t>(R, segf_cap_);
             ga.single_in_place = batch_gdn_in_place(g.n_embd) ? 1 : 0;
             for (int64_t l = lb_; l < le_; ++l) ga.n_layers += is_qsa_layer(g, l) ? 0 : 1;
+            if (basalt::kernels::loop_plan().on()) ga.n_layers = (int) g.n_gdn_layers();   // --loop: every run's state
             gdn_commit_layers_seg(ga, cs_, kCommitBlocks);
         }
         {   // every QSA layer's indexer tail restore and appends, per segment, in one launch
             QsaSegCommit qc;
             qc.segs = d_qsegs_; qc.pos = commitb_ + 2; qc.pos_stride = (int) CB; qc.epsilon = EPS; qc.n_seg = R;
             qc.rope_pos = pos_ + MT * g.n_head; qc.rope_stride = (int) g.n_head_kv;   // the window's rows, as its appends rotated them
-            for (int64_t l = lb_; l < le_ && ok; ++l) {
+            // (--loop: every step's run, its layer's weights and its own state, in launches of kQsaCommitMaxLayers)
+            const basalt::kernels::LoopPlan& lp = basalt::kernels::loop_plan();
+            const int64_t i0 = lp.on() ? 0 : lb_, i1 = lp.on() ? lp.steps() : le_;
+            for (int64_t i = i0; i < i1 && ok; ++i) {
+                const int64_t l = lp.on() ? lp.step_layer(i) : i;
                 if (!is_qsa_layer(g, l)) continue;
+                if (qc.n_layers >= kQsaCommitMaxLayers) {
+                    if (!lp.on()) { ok = false; break; }
+                    native_qsa_indexer_commit_seg(qc, s, rope_scaling(), cs_);
+                    qc.n_layers = 0;
+                }
                 const LayerView v(*wt_, l);
                 const WeightRef* wikn = need(v, "indexer.k_norm.weight", err);
-                if (!wikn || qc.n_layers >= kQsaCommitMaxLayers) { ok = false; break; }
+                if (!wikn) { ok = false; break; }
                 QsaSegCommitLayer& q = qc.layer[qc.n_layers++];
                 q.slots = d_qslots_[(size_t) qsa_index];
                 q.raw = idx_raw_L_ + (size_t) (qsa_index * MT) * ID;
