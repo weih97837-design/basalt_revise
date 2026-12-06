@@ -1014,10 +1014,10 @@ def ple_table(ck: Checkpoint, dim: int, quant: str = "q8_0", layer: int | None =
                 and not any(k.endswith("ngram_embedding.weight_scale_2") for k in ck.t):
             raise S.ConvertError("several PLE layers with FP8 n-gram tables are not supported")
     if any(k.endswith("ngram_embedding.weight_scale_2") for k in ck.t):
-        return PleNvfp4(ck, dim=dim)
+        return PleNvfp4(ck, dim=dim, quant=quant)
     if not any(k.endswith("ngram_embedding.weight_scale") for k in ck.t) \
             and any(re.search(r"ngram_embedding\.(shard_\d+\.)?weight$", k) for k in ck.t):
-        return PleFloat(ck, dim)
+        return PleFloat(ck, dim, quant=quant)
     hits = sorted({ck.t[k][0] for k in ck.t
                    if "ngram_embedding.shard_" in k or k.endswith("ngram_embedding.weight_scale")})
     if not any(k.endswith("ngram_embedding.weight_scale") for k in ck.t):
@@ -1032,8 +1032,9 @@ class PleNvfp4:
     with `.weight_scale`, UE4M3 per 16 values) and one FP32 `...ngram_embedding.weight_scale_2`, as Q8_0 rows: values
     are code x block scale x weight_scale_2, re-blocked per 32 values. The shards may sit in several files."""
 
-    def __init__(self, ck: Checkpoint, chunk_rows: int = 65536, dim: int = S.PLE_DIM):
-        self.chunk_rows, self.dim = chunk_rows, dim
+    def __init__(self, ck: Checkpoint, chunk_rows: int = 65536, dim: int = S.PLE_DIM, quant: str = "q8_0"):
+        S.ple_dim_check(quant, dim)
+        self.chunk_rows, self.dim, self.quant = chunk_rows, dim, quant
         g = [k for k in ck.t if k.endswith("ngram_embedding.weight_scale_2")]
         if len(g) != 1:
             raise S.ConvertError(f"{ck.dir}: {len(g)} ngram_embedding.weight_scale_2 tensors")
@@ -1057,20 +1058,25 @@ class PleNvfp4:
             self.shards.append((w[0], w[1], s[0], s[1], rows))
         self.paths = sorted({x for w, _, s, _, _ in self.shards for x in (w, s)} | {ck.t[g[0]][0]})
         self.rows = sum(sh[4] for sh in self.shards)
-        self.nbytes = self.rows * (dim // 32 * 34)
-        self.type_name, self.type_id = S.PLE_TYPES["q8_0"]
-        self.conversion = {"src_type": "NVFP4", "dst_type": "Q8_0",
-                           "method": "e2m1 code x ue4m3 scale per 16 x fp32 weight_scale_2, Q8_0 blocks of 32 "
-                                     "(ggml reference rounding)", "scale": self.scale}
+        self.nbytes = self.rows * (dim // 32 * S.PLE_ROW_BLOCK_BYTES[quant])
+        self.type_name, self.type_id = S.PLE_TYPES[quant]
+        # NVFP4 rows keep the checkpoint's codes and block scales byte for byte (re-ordered into ggml's blocks), and
+        # weight_scale_2 becomes the table's FP32 scale
+        self.nvfp4_scale = float(np.float32(self.scale)) if quant == "nvfp4" else None
+        self.conversion = {"src_type": "NVFP4", "dst_type": self.type_name,
+                           "method": ("e2m1 codes and ue4m3 scales per 16 as stored, ggml blocks of 64, weight_scale_2 in "
+                                      "gguf_kv " + S.PLE_NVFP4_SCALE_KEY) if quant == "nvfp4" else
+                                     "e2m1 code x ue4m3 scale per 16 x fp32 weight_scale_2, " + self.type_name + " "
+                                     + S.PLE_FP8_METHOD[quant], "scale": self.scale}
 
     def jobs(self):
         for wp, wo, sp, so, rows in self.shards:
             for r in range(0, rows, self.chunk_rows):
                 n = min(self.chunk_rows, rows - r)
-                yield (str(wp), wo + r * self.dim // 2, str(sp), so + r * self.dim // 16, n, self.scale, self.dim)
+                yield (str(wp), wo + r * self.dim // 2, str(sp), so + r * self.dim // 16, n, self.scale, self.dim, self.quant)
 
     def chunks(self, pool, depth: int = 16):
-        """The Q8_0 rows in order, made on `pool` with at most `depth` chunks in flight."""
+        """The rows in order, made on `pool` with at most `depth` chunks in flight."""
         yield from bounded_imap(pool, _ple_nvfp4_job, self.jobs(), depth)
 
 
@@ -1078,10 +1084,9 @@ class PleFloat:
     """The n-gram table of a checkpoint that stores it as BF16 or F32 shards (`...ngram_embedding.shard_K.weight`, rows
     of one head's width) or as one `...ngram_embedding.weight`, as Q8_0 rows rounded once from the values."""
 
-    def __init__(self, ck: Checkpoint, dim: int, chunk_rows: int = 65536):
-        if dim % 32:
-            raise S.ConvertError(f"PLE rows of {dim} values are not whole blocks of 32")
-        self.chunk_rows, self.dim = chunk_rows, dim
+    def __init__(self, ck: Checkpoint, dim: int, chunk_rows: int = 65536, quant: str = "q8_0"):
+        S.ple_dim_check(quant, dim)
+        self.chunk_rows, self.dim, self.quant = chunk_rows, dim, quant
         found = {int(m.group(1)): k for k in ck.t for m in [re.search(r"ngram_embedding\.shard_(\d+)\.weight$", k)] if m}
         whole = [k for k in ck.t if k.endswith("ngram_embedding.weight")]
         if whole and not found:   # one tensor: the table as the model holds it (padded rows included)
@@ -1097,22 +1102,32 @@ class PleFloat:
             self.shards.append((ck.t[found[i]][0], ck.t[found[i]][1], dt, shape[0]))
         self.paths = sorted({sh[0] for sh in self.shards})
         self.rows = sum(sh[3] for sh in self.shards)
-        self.nbytes = self.rows * (dim // 32 * 34)
-        self.type_name, self.type_id = S.PLE_TYPES["q8_0"]
-        self.conversion = {"src_type": "BF16/F32", "dst_type": "Q8_0",
-                           "method": "Q8_0 blocks of 32 from the stored values (ggml reference rounding)"}
+        self.nbytes = self.rows * (dim // 32 * S.PLE_ROW_BLOCK_BYTES[quant])
+        self.type_name, self.type_id = S.PLE_TYPES[quant]
+        self.nvfp4_scale = None
+        if quant == "nvfp4":   # the table's largest value sets s2: one pass over the values first
+            top = 0.0
+            for j in self.jobs():
+                x = _ple_float_values(j[:5])
+                top = max(top, float(np.abs(x).max()) if x.size else 0.0)
+            self.nvfp4_scale = S.nvfp4_scale_of(top)
+        self.conversion = {"src_type": "BF16/F32", "dst_type": self.type_name,
+                           "method": self.type_name + " " + S.PLE_FP8_METHOD[quant] + " from the stored values"}
+        if self.nvfp4_scale is not None:
+            self.conversion["nvfp4_scale"] = self.nvfp4_scale
 
     def jobs(self):
         for path, off, dt, rows in self.shards:
             w = 2 if dt == "BF16" else 4
             for r in range(0, rows, self.chunk_rows):
-                yield (str(path), off + r * self.dim * w, dt, min(self.chunk_rows, rows - r), self.dim)
+                yield (str(path), off + r * self.dim * w, dt, min(self.chunk_rows, rows - r), self.dim, self.quant,
+                       getattr(self, "nvfp4_scale", None))
 
     def chunks(self, pool, depth: int = 16):
         yield from bounded_imap(pool, _ple_float_job, self.jobs(), depth)
 
 
-def _ple_float_job(args):
+def _ple_float_values(args):
     path, off, dt, rows, dim = args
     if dt == "BF16":
         x = S._bf16_to_f32(np.fromfile(path, dtype="<u2", count=rows * dim, offset=off))
@@ -1120,23 +1135,33 @@ def _ple_float_job(args):
         x = np.fromfile(path, dtype="<f4", count=rows * dim, offset=off)
     if not np.isfinite(x).all():
         raise S.ConvertError("the n-gram table holds a non-finite value")
-    return S.q8_0(x)
+    return x
+
+
+def _ple_float_job(args):
+    path, off, dt, rows, dim, quant, s2 = args
+    x = _ple_float_values((path, off, dt, rows, dim))
+    if quant == "nvfp4":
+        return S.nvfp4(x, s2, dim)
+    return S.iq4_nl(x) if quant == "iq4_nl" else S.q8_0(x)
 
 
 def _ple_nvfp4_job(args):
-    """Rows of an NVFP4 table shard as Q8_0. Code x block scale is exact in f32, so weight_scale_2 rounds each value
-    once."""
-    wp, wo, sp, so, rows, scale, dim = args
+    """Rows of an NVFP4 table shard as Q8_0 or IQ4_NL. Code x block scale is exact in f32, so weight_scale_2 rounds each
+    value once."""
+    wp, wo, sp, so, rows, scale, dim, quant = args
     codes = np.fromfile(wp, dtype=np.uint8, count=rows * dim // 2, offset=wo).reshape(rows, -1)
     sc = np.fromfile(sp, dtype=np.uint8, count=rows * dim // 16, offset=so).reshape(rows, -1)
     if (sc & 0x80).any() or (sc == 0x7F).any():
         raise S.ConvertError(f"a UE4M3 scale with the sign bit set or NaN at {pathlib.Path(sp).name}+{so}")
     v = np.empty((rows, dim), np.uint8)
     v[:, 0::2], v[:, 1::2] = codes & 15, codes >> 4
+    if quant == "nvfp4":   # the same codes and scales, in ggml's order
+        return S.nvfp4_pack(v, sc)
     x = E2M1[v] * np.repeat(E4M3[sc], 16, axis=1) * np.float32(scale)
     if not np.isfinite(x).all():
         raise S.ConvertError("the NVFP4 table holds a non-finite value")
-    return S.q8_0(x)
+    return S.iq4_nl(x) if quant == "iq4_nl" else S.q8_0(x)
 
 
 # ------------------------------------------------------------------ the drafter (MTP layer) from the checkpoint

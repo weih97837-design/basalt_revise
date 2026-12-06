@@ -752,6 +752,11 @@ def from_checkpoint(a) -> None:
         if len(ples) > 1 and base is not None:
             die("a BASE has one n-gram table")
         kv = C.model_kv(ck, 18 if q6k else 7, a.name)
+        nv = [p for p in ples if getattr(p, "nvfp4_scale", None) is not None]
+        if nv:   # the engine reads one NVFP4 table, its FP32 scale from the metadata
+            if len(ples) > 1:
+                die("--ple-q nvfp4 makes one n-gram table; this checkpoint has several")
+            kv[S.PLE_NVFP4_SCALE_KEY] = float(nv[0].nvfp4_scale)
         dense = S.Dense(dense_src, False)
     except (S.ConvertError, Q4.SpecError) as e:
         die(str(e))
@@ -1211,9 +1216,11 @@ def main():
     ap.add_argument("--compat-bf16", action="store_true",
                     help="convert small projections stored in another form to BF16 (rounds)")
     ap.add_argument("--no-vision", action="store_true")
-    ap.add_argument("--ple-q", choices=("iq4_nl", "q8_0"), default="q8_0",
+    ap.add_argument("--ple-q", choices=("iq4_nl", "q8_0", "nvfp4"), default="q8_0",
                     help="the PLE n-gram table's rows: iq4_nl (90 B/row, what the engine calls the model's own format "
-                         "and 24 GiB smaller) or q8_0 (170 B/row, the default; the FP8 source is re-rounded either way)")
+                         "and 24 GiB smaller), q8_0 (170 B/row, the default; the FP8 source is re-rounded either way) "
+                         "or nvfp4 (4.5 bits a value like iq4_nl; an NVFP4 checkpoint's table is kept byte for byte, "
+                         "other tables are rounded once; rows of whole 64-value blocks)")
     ap.add_argument("--requant-dense-q6k", metavar="PACK.basalt",
                     help="copy PACK with its Q8_0 dense projections requantized to Q6_K")
     ap.add_argument("--checkpoint", metavar="DIR",
