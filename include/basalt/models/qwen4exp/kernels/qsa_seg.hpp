@@ -51,6 +51,7 @@ struct QsaSegSlot {
     int32_t* block_pos = nullptr;
     int32_t max_cells = 0;
     int32_t kv_fp4 = 0;                               ///< k_q4 / v_q4 hold NVFP4 (E2M1 + E4M3/16), not Q4_0
+    int32_t pooled_stride = 0;                        ///< floats from a pooled row to the next
 
     QSA_SEG_HD QsaAttnPools pools() const {
         QsaAttnPools p;
