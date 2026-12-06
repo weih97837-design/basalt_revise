@@ -240,10 +240,11 @@ function drawExperts(eng, r, peers) {
   // a dense model has no experts: the column says where its weights live, and flags any that are off the GPU
   const dense = num(eng.host_weight_bytes);
   text($("#exp-h"), dense ? "Weights" : "Experts");
-  if (dense) return drawWeights(eng);
+  if (dense) { $(".exp").classList.remove("all-resident"); return drawWeights(eng); }
   // the tier split of the last request's routed lookups; the peer tier shows only when the engine reports it, the SSD tier and
   // the warning only while experts are read from the SSD. Every expert in VRAM: no lookup ledger exists, and the split is all VRAM
   const resident = !eng.spill && num(eng.expert_slots) && num(eng.expert_total) && eng.expert_total > 0 && eng.expert_slots >= eng.expert_total;
+  $(".exp").classList.toggle("all-resident", resident);
   const peer = r && num(r.pcie_share) ? r.pcie_share : null, hit = resident ? 1 : r && num(r.hit_rate) ? r.hit_rate : null;
   const spill = eng.spill, ssd = spill ? (r && num(r.ssd_share) ? r.ssd_share : hit == null ? null : 0) : 0;
   const tiers = [["VRAM", T_VRAM, hit == null ? null : hit * (1 - (peer || 0)), "t0"]];
@@ -447,21 +448,64 @@ function slotsDown(total) {
   return `<div class="sdown"><div class="scards n${n}">${Array.from({ length: n }, (_, k) => card(k)).join("")}</div></div>`;
 }
 // with many slots only the busy ones and those that ran in the last 60 s are listed, the rest being idle capacity
-function drawSlots(all, allSeries, reqs, total) {
-  const slots = all.filter((s, k) => total <= 4 || s.is_processing || allSeries[k].some(x => x > 0)), series = [];
-  all.forEach((s, k) => { series[s.id] = allSeries[k]; });
-  const n = slots.length;
-  if (!all.length) return html($("#p-slots"), slotsDown(total));
-  if (!n) return html($("#p-slots"), `<div class="sidle"><b>No slots in use</b><span>${total} slots available. Busy and recent ones are listed here.</span></div>`);
-  if (n > 4) return html($("#p-slots"), slotRows(slots, series));
-  // the strips' axis covers each card's number too, so an idle strip's axis is not under it
-  const shown = slots.map(s => s.is_processing ? s.tok_s : (mine(reqs, s)[0] || {}).decode_tok_s).filter(num);
-  const max = nice(Math.max(20, ...shown, ...series.flatMap(a => a.filter(num)))), size = n === 1 ? "full" : n === 2 ? "half" : "quarter";
-  // one column per section any slot shows
-  const draft = slots.some(drafts), hit = slots.some(s => s.hit != null);
-  const want = { draft, hit, cols: `repeat(${2 + draft + hit}, minmax(0, 1fr))${size === "full" ? " minmax(0, 1.3fr)" : ""}` };
-  html($("#p-slots"), `<div class="scards n${n}">${slots.map(s => slotCard(s, series[s.id], reqs, max, size, want)).join("")}</div>`);
+// Keep slot identities and the user's expanded rows stable across live refreshes.
+const expandedSlots = new Set();
+let latestSlots = null, slotDialog = null, dialogSlot = null;
+function ensureSlotDialog() {
+  if (slotDialog) return slotDialog;
+  slotDialog = document.createElement('dialog');
+  slotDialog.className = 'slot-dialog';
+  slotDialog.innerHTML = '<header><div><small>SLOT DETAILS</small><h2></h2></div><button type="button" class="slot-dialog-close" aria-label="Close details">×</button></header><div class="slot-dialog-content"></div>';
+  document.body.appendChild(slotDialog);
+  slotDialog.querySelector('.slot-dialog-close').addEventListener('click', () => slotDialog.close());
+  slotDialog.addEventListener('close', () => { dialogSlot = null; });
+  slotDialog.addEventListener('click', e => { if (e.target === slotDialog) slotDialog.close(); });
+  return slotDialog;
 }
+function updateSlotDialog(slots, reqs, max) {
+  if (!slotDialog || !slotDialog.open || dialogSlot === null) return;
+  const entry = slots.find(x => x.s.id === dialogSlot);
+  if (!entry) return;
+  const {s, series} = entry, x = slotSections(s, series, reqs, 'full');
+  slotDialog.querySelector('h2').textContent = `Slot ${s.id + 1}`;
+  html(slotDialog.querySelector('.slot-dialog-content'), `<div class="scard full slot-dialog-card"><div class="secs">${x.request}${x.context}${x.drafting}${x.experts}${x.history}</div>${slotStrip(s, series, max)}</div>`);
+}
+function drawSlots(all, allSeries, reqs, total) {
+  latestSlots = [all, allSeries, reqs, total];
+  const count = Math.max(1, total || 1);
+  const byId = new Map(all.map((s, k) => [s.id, {s, series: allSeries[k] || []}]));
+  const slots = Array.from({length: count}, (_, id) => byId.get(id) || {s: {id, is_processing:false, n_ctx:0}, series:[]});
+  const max = nice(Math.max(20, ...slots.flatMap(x => x.series.filter(num))));
+  let out = '<div class="slot-list"><div class="slot-list-head"><span>Slot</span><span>tok/s</span><span>Context</span><span>Accept</span></div>';
+  for (const {s, series} of slots) {
+    const active = s.is_processing, reading = active && s.state === 'prefill';
+    const rate = !active ? '–' : s.state === 'preempted' ? '暫停' : reading ? (num(s.prefill_done) && s.prompt_tokens ? `${Math.min(100, Math.round(s.prefill_done / s.prompt_tokens * 100))}%` : '…') : (num(s.tok_s) ? fmt(s.tok_s) : '–');
+    const a = accept(s), open = expandedSlots.has(s.id), api = API[s.api] || s.api || '';
+    const label = !active ? '閒置' : s.state === 'preempted' ? '暫停中' : reading ? '預填中' : '解碼中';
+    out += `<div class="slot-entry"><button class="slot-line${active ? ' active' : ''}" type="button" data-slot="${s.id}" aria-expanded="${open}"><span class="slot-name">Slot ${s.id + 1}${active && api ? `<small> · ${esc(api)}</small>` : ''}</span><span class="slot-status">${label}</span><span class="slot-rate" data-label="速度" title="${reading ? '預填進度百分比' : '最近約 2 秒的生成速度；剛開始且樣本不足時暫用本次平均'}">${rate}</span><span class="slot-context" data-label="上下文">${kn(s.ctx_used || 0)}<span class="u">/${kn(s.n_ctx || 0)}</span></span><span class="slot-accept" data-label="接受率">${a == null ? '–' : `${a}%`}</span><span class="slot-chevron" aria-hidden="true">${open ? '−' : '+'}</span></button>`;
+    if (open) {
+      const x = slotSections(s, series, reqs, 'full');
+      out += `<div class="slot-detail scard full"><div class="secs">${x.request}${x.context}${x.drafting}${x.experts}${x.history}</div>${slotStrip(s, series, max)}</div>`;
+    }
+    out += '</div>';
+  }
+  html($('#p-slots'), out + '</div>');
+  updateSlotDialog(slots, reqs, max);
+}
+$('#p-slots').addEventListener('click', e => {
+  const button = e.target.closest('button[data-slot]');
+  if (!button) return;
+  const id = Number(button.dataset.slot);
+  if (window.matchMedia('(min-width: 761px)').matches) {
+    const d = ensureSlotDialog();
+    dialogSlot = id;
+    if (!d.open) d.showModal();
+    if (latestSlots) drawSlots(...latestSlots);
+    return;
+  }
+  if (expandedSlots.has(id)) expandedSlots.delete(id); else expandedSlots.add(id);
+  if (latestSlots) drawSlots(...latestSlots);
+});
 
 /* ---- Requests: queue and history | tokens per request | last and best, cache | totals ---- */
 function requestsPane(live, reqs, multi) {
@@ -897,8 +941,9 @@ function clearLog(note) {
 
 /* ---- streamed state and logs ---- */
 function stream(path, receive, status) {
-  let controller = null, retry = null, stopped = false;
+  let controller = null, retry = null, watchdog = null, stopped = false;
   function cancel() {
+    clearTimeout(watchdog); watchdog = null;
     clearTimeout(retry); retry = null;
     controller?.abort(); controller = null;
 
@@ -907,6 +952,16 @@ function stream(path, receive, status) {
     cancel();
     if (stopped) return;
     const own = controller = new AbortController();
+    const armWatchdog = () => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        if (!stopped && controller === own && document.visibilityState === "visible") {
+          status("offline");
+          connect();
+        }
+      }, 25000);
+    };
+    armWatchdog();
     let reader;
     try {
       status("connecting");
@@ -920,10 +975,11 @@ function stream(path, receive, status) {
       while (!own.signal.aborted) {
         const { value, done } = await reader.read();
         if (done) throw new Error("Connection closed");
-        if (!own.signal.aborted) parse(decoder.decode(value, { stream: true }));
+        if (!own.signal.aborted) { armWatchdog(); parse(decoder.decode(value, { stream: true })); }
       }
     } catch (e) {
       if (own.signal.aborted) return;
+      clearTimeout(watchdog); watchdog = null;
       status("offline"); retry = setTimeout(connect, 2000);
     } finally {
       if (reader) { try { await reader.cancel(); } catch (_) {} reader.releaseLock(); }
@@ -931,6 +987,8 @@ function stream(path, receive, status) {
   }
   window.addEventListener("pagehide", () => { stopped = true; cancel(); });
   window.addEventListener("pageshow", () => { if (stopped) { stopped = false; connect(); } });
+  // Mobile browsers can silently suspend streams while a tab is backgrounded.
+  document.addEventListener("visibilitychange", () => { if (!stopped && document.visibilityState === "visible") connect(); });
   return connect;
 }
 const connectState = stream(() => "api/state/stream", data => {
