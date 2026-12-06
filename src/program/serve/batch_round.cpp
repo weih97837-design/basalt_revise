@@ -588,8 +588,10 @@ bool Runtime::drain_split_pipeline() {
 bool Runtime::batch_round() {
     // the command thread's work between two rounds (decode_gaps.hpp): the span from the last round's end to here;
     // counted here rather than in dispatch(), so the prompt reads' next_batch_window rounds are counted too
-    if (round_end_.time_since_epoch().count() != 0)
-        gap_between_ms += std::chrono::duration<double, std::milli>(Clock::now() - round_end_).count();
+    const Clock::time_point rc0 = Clock::now();
+    const double rc_before = round_end_.time_since_epoch().count() != 0 ? std::chrono::duration<double, std::milli>(rc0 - round_end_).count() : 0.0;
+    if (round_end_.time_since_epoch().count() != 0) gap_between_ms += rc_before;
+    double rc[8] = {rc_before, 0, 0, 0, 0, 0, 0, 0};
     struct RoundOut {
         Runtime& rt;
         ~RoundOut() { rt.round_end_ = Clock::now(); }   // the round ends on the way out, at any return point
@@ -953,6 +955,7 @@ bool Runtime::batch_round() {
         basalt::log::info("basalt batch", "round groups: %s; tokens a ms by slot class with drafts and without:%s; with every ready "
                           "slot and with one in turn:%s", gpolicy.describe().c_str(), spolicy.describe().c_str(),
                           serial_policy.describe().c_str());
+    rc[1] = ms_since(rc0);
     int round_tokens = 0;
     double round_win_ms = 0.0;
     int round_win_rows = 0;
@@ -977,6 +980,7 @@ bool Runtime::batch_round() {
             if (const basalt::model::Result r = ss[0]->decode_batch(ss.data(), rq.data(), (int) group.size()); !r.ok()) return failed(r.message);
         }
         const Clock::time_point tw1 = Clock::now();
+        rc[2] += std::chrono::duration<double, std::milli>(tw1 - tw0).count();
         if (have_parts) ss[0]->window_parts(wp1);
         bool group_busy = false;
         for (const size_t i : group) group_busy = group_busy || !wins[i].reading;
@@ -1019,8 +1023,10 @@ bool Runtime::batch_round() {
             }
         }
         const Clock::time_point kept0 = Clock::now();
+        rc[3] += std::chrono::duration<double, std::milli>(kept0 - tw1).count();
         if (const basalt::model::Result r = ss[0]->decode_kept(ss.data(), kept.data(), (int) ss.size()); !r.ok()) return failed(r.message);
         gap_work_ms += ms_since(kept0);
+        rc[4] += ms_since(kept0);
         // the drafts and their reads are many short launches: a prompt chunk reading beside holds its next layers meanwhile
         basalt::model::beside_yield().store(true, std::memory_order_release);
         struct Resume {
@@ -1030,15 +1036,31 @@ bool Runtime::batch_round() {
             const Clock::time_point draft0 = Clock::now();
             const basalt::model::Result r = ds[0]->draft_batch(ds.data(), anchors.data(), dpos.data(), dn.data(), (int) ds.size());
             gap_work_ms += ms_since(draft0);
+            rc[5] += ms_since(draft0);
             if (!r.ok() && r.status != basalt::model::Status::NotImplemented) return failed(r.message);
             for (const size_t i : group) wins[i].drafting = r.ok() && wins[i].want > 0;
         }
         stats_lookups_end();
+        const Clock::time_point end0 = Clock::now();
+        const double emit0 = gap_emit_ms;
         for (const size_t i : group)
             if (!slot_window_end(act[i], wins[i])) return false;
+        rc[6] += ms_since(end0);
+        rc[7] += gap_emit_ms - emit0;
         basalt::model::beside_yield().store(false, std::memory_order_release);
     }
     if (measured && n_act > 1) gpolicy.observe_round(round_win_rows, round_win_ms);
+    if (n_act > 1) {   // the multi-slot rounds' host sections, every 256 rounds
+        for (int i = 0; i < 8; ++i) rc_ms_[i] += rc[i];
+        if (++rc_n_ == 256) {
+            const double nr = (double) rc_n_;
+            basalt::log::info("basalt batch", "round host ms (256 rounds, %d slots now): before %.3f plan %.3f window %.3f accept %.3f "
+                              "kept %.3f draft %.3f end %.3f (emit %.3f)", n_act, rc_ms_[0] / nr, rc_ms_[1] / nr, rc_ms_[2] / nr,
+                              rc_ms_[3] / nr, rc_ms_[4] / nr, rc_ms_[5] / nr, rc_ms_[6] / nr, rc_ms_[7] / nr);
+            for (double& x : rc_ms_) x = 0;
+            rc_n_ = 0;
+        }
+    }
     const double round_ms = std::chrono::duration<double, std::milli>(Clock::now() - round0).count();
     if (measured) spolicy.observe(round_tokens, round_ms);
     if (serial_measured) serial_policy.observe(round_tokens, round_ms);
