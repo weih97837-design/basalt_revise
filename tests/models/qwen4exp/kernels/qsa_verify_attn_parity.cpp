@@ -175,7 +175,7 @@ int main(int argc, char** argv) {
         auto window = [&] {
             if (w.seg) {
                 const k::QsaSegTable t{d_slots, d_rows, d_segs, R, R};
-                k::qsa_dec_attn_seg(q, t, true, ids, steps, cap, s, scr, attn[1], R, cs, qfull, gat[1], xq[1]);
+                k::qsa_dec_attn_seg(q, t, k::QsaSegKv::Int8, ids, steps, cap, s, scr, attn[1], R, cs, qfull, gat[1], xq[1]);
             } else {
                 k::qsa_dec_attn(q, pools[0], ids, steps, cap, s, scr, attn[1], R, cs, qfull, gat[1], xq[1]);
             }
