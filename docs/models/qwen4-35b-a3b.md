@@ -48,8 +48,9 @@ frames a second; `--video-max-tokens` sets another budget, up to 262,144. Qwen's
 
 ## Memory and cards
 
-- **One card:** on a 32 GB card every expert is resident, and the n-gram table's rows are read from the SSD as they
-  are needed (`--ple-io ram` locks the table in RAM instead, which reads its rows faster and takes the RAM).
+- **One card:** on a 32 GB card every expert is resident. The n-gram table goes to RAM at start when the machine's RAM
+  is at least twice the model file (96 GB holds it), so no window waits on SSD reads; otherwise, or with
+  `--ple-io direct`, its rows are read from the SSD as they are needed.
 - **16 GB cards:** the experts that do not fit stay in RAM in the shared expert tier, with the adaptive swaps placing the
   ones a conversation uses. On an RTX 5060 Ti alone (`"gpu": "1"`) drafting, images, video, tools and parallel slots all
   run. The shipped profile (`data/profiles/qwen4exp-40x256.prof`) was learned on that card.

@@ -1,6 +1,8 @@
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "basalt/models/qwen4exp/vision_geometry.hpp"
 #include "context.hpp"
+#include "basalt/platform/file.hpp"
+#include "basalt/platform/memory.hpp"
 
 namespace basalt::models::qwen4exp::generate {
 
@@ -39,9 +41,21 @@ int vision(Context& context) {
     float* ple_emb_dev = nullptr;
     float* ple_scratch = nullptr;
     if (has_ple) {
+        // without --ple-io the table lives in RAM when the machine holds twice the model file (the table is most of
+        // it): a window's rows then come from memory, not from 4 KiB SSD reads ahead of every batch window's launch
+        bool ple_ram = o.ple_io == "ram";
+        if (!o.ple_io_set) {
+            uint64_t file_bytes = 0;
+            const uint64_t ram = basalt::platform::total_physical_memory();
+            if (basalt::platform::file_size(o.model, file_bytes) && file_bytes > 0 && ram >= 2 * file_bytes) {
+                ple_ram = true;
+                basalt::log::info("basalt generate", "the n-gram table goes to RAM (%.1f GiB of RAM, the model file %.1f GiB; "
+                                  "--ple-io direct keeps it on the SSD)", (double) ram / (1ull << 30), (double) file_bytes / (1ull << 30));
+            }
+        }
         basalt::kernels::PleIoOptions pio;
-        pio.mode = o.ple_io == "ram" ? basalt::kernels::PleIo::Mmap : basalt::kernels::PleIo::Direct;
-        pio.lock = o.ple_io == "ram";
+        pio.mode = ple_ram ? basalt::kernels::PleIo::Mmap : basalt::kernels::PleIo::Direct;
+        pio.lock = ple_ram;
         pio.consts = ple_consts;
         const auto tpl = Clock::now();
         pio.max_inflight = (uint32_t) o.ple_inflight;
