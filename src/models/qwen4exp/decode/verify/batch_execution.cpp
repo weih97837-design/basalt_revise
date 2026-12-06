@@ -280,6 +280,10 @@ bool Verifier::commit_slots_begin(const int* n_keep, std::string& err) {
     const OnDevice on_device(device_);
     if (!last_batch_ || last_t_ < 1) { err = "verify: commit_slots without a batch window"; return false; }
     commit_t0_ = Clock::now();
+    // each slot's next first row is the pick of its last kept row (this window's last stage drew it): read below, before
+    // the commit graph goes, for the PLE prefetch after it
+    int32_t pick_next[basalt::kernels::kVerifyMaxT];
+    const bool ple_next = ple_stage() && ss_->ple.ready() && (le_ < 0 || le_ >= g_->n_layers) && last_nseg_ <= basalt::kernels::kVerifyMaxT;
     const int64_t CB = 2 + max_t_;
     if (n_keep != nullptr) {
         for (int sg = 0; sg < last_nseg_; ++sg)
@@ -294,6 +298,11 @@ bool Verifier::commit_slots_begin(const int* n_keep, std::string& err) {
             for (int j = k; j < n; ++j) c[2 + j] = -1;
         }
     }
+    if (ple_next)
+        for (int sg = 0, r0 = 0; sg < last_nseg_; r0 += last_seg_len_[sg], ++sg) {
+            const int k = n_keep != nullptr ? n_keep[sg] : last_seg_len_[sg];
+            pick_next[sg] = ((volatile int32_t*) h_out_)[r0 + k - 1];
+        }
     std::atomic_thread_fence(std::memory_order_seq_cst);
     order_after_commit();
     const cudaError_t le = cudaGraphLaunch(commit_bm_[last_t_], cs_);
@@ -307,6 +316,16 @@ bool Verifier::commit_slots_begin(const int* n_keep, std::string& err) {
                 sx.ple_prev[0] = sx.ple_prev[1];
                 sx.ple_prev[1] = last_tokens_[r0 + j];
             }
+        }
+    // the next window's PLE reads start now, beside the commit, the drafts and the emits, so its staging finds them in
+    // the reader's cache (or prefetch ring) instead of waiting on the SSD (a pick the server overrides only wastes a read)
+    if (ple_next)
+        for (int sg = 0; sg < last_nseg_; ++sg) {
+            const SessionState& sx = *slots_[(size_t) last_seg_slot_[sg]];
+            const int32_t prev[2] = {sx.ple_prev[0], sx.ple_prev[1]};
+            uint32_t rows16[basalt::kernels::PLE_N_HEADS];
+            basalt::kernels::ngram_rows(&pick_next[sg], prev, 1, ss_->ple.consts, rows16);
+            ss_->ple.table->prefetch_rows(rows16);
         }
     commit_next_keep_.assign(n_keep != nullptr ? n_keep : nullptr, n_keep != nullptr ? n_keep + last_nseg_ : nullptr);
     return true;
