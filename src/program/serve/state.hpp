@@ -438,6 +438,10 @@ public:
     /// The batch windows' draft policy, which the runtime sets up, and each slot's sampling (slot_set_sampling).
     std::optional<basalt::spec::DraftPolicy> bpolicy{};
     int64_t gp_rounds_ = 0;
+    /// Multi-slot rounds' host time by section (ms, summed; logged and cleared every 256 rounds): the span before the
+    /// round (KV pool, commands), the plan, the windows, the accepts, decode_kept, the drafts, the slots' ends (their emits)
+    double rc_ms_[8] = {};
+    int64_t rc_n_ = 0;
     GroupPolicy gpolicy{};   ///< how a round's windows are cut into groups, from the windows' measured cost
     SpecPolicy spolicy{};    ///< whether a round's slots draft, from the rounds' measured tokens a ms
     int64_t dc_rounds_ = 0;
