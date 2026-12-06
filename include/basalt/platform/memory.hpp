@@ -152,7 +152,7 @@ uint64_t pinnable_memory();
 /// RAM guard holds that line.  0: nothing is kept and the guard is off.
 uint64_t ram_reserve();
 void set_ram_reserve(uint64_t bytes);
-inline constexpr uint64_t kDefaultRamReserveBytes = 2ull << 30;
+inline constexpr uint64_t kDefaultRamReserveBytes = 8ull << 30;
 
 /// The expert bytes one prompt chunk may read from the expert file for the slots it borrows from the GPU cache (the
 /// chunk is sized to stay within it).

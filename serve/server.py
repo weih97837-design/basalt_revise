@@ -471,7 +471,7 @@ def check_models(services: list[Service], pools: dict[Service, list[Service]] | 
 
 
 RAM_FLOOR_BEAT_MIB = 1024    # kept free above the engines' own RAM reserve while models are parked
-RAM_RESERVE_DEFAULT_MIB = 2048
+RAM_RESERVE_DEFAULT_MIB = 8192
 
 
 def check_model_cache(a, models: int) -> None:
