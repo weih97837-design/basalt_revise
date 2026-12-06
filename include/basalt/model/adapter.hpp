@@ -185,6 +185,8 @@ public:
     /// The fewest rows of such a chunk that read beside the windows; a shorter chunk is read on the serving thread between
     /// rounds (a model that reads it as decode windows on the windows' scratch).
     virtual int prefill_beside_rows() const { return 1; }
+    /// Between two prompt chunks (prefill_window_rows), the other slots' windows run for this much of the chunk's time (0.5: half).
+    virtual double prefill_window_share() const { return 0.5; }
     /// A text read can return at a committed boundary, keeping the session's KV, running state and draft context.
     virtual bool prefill_yieldable() const { return false; }
     /// The rows a decode_batch call holds in all; 0: this model's sessions do not batch their windows.

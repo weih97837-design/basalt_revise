@@ -23,6 +23,7 @@ public:
     int prefill_window_rows() const override { return e_.between_rows(); }
     int prefill_alone_rows() const override { return 0; }
     int prefill_beside_rows() const override { return std::numeric_limits<int>::max(); }
+    double prefill_window_share() const override { return e_.o.prefill_between_share; }
     basalt::model::Result prepare() override { return {}; }
     int batch_rows() const override;
     int round_rows(int slots) const override;
