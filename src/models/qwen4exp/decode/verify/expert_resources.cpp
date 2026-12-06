@@ -91,7 +91,9 @@ bool Verifier::dm_init(std::string& err) {
         if (!dec_moe_layer_ok(f, peers)) why = "an expert format the kernels do not cover";
     }
     if (why != nullptr) {
-        basalt::log::warn("basalt verify", "the device-planned MoE tail is off: %s", why);
+        // every expert in VRAM leaves no tail to plan: the fastest case, so it is not a warning
+        if (all_resident_) basalt::log::info("basalt verify", "the device-planned MoE tail is off: %s", why);
+        else basalt::log::warn("basalt verify", "the device-planned MoE tail is off: %s", why);
         if (route_tail_skip_ > 0) basalt::log::info("basalt verify", "route-tail-skip is off: it needs the device-planned MoE tail");
         if (route_prior_ > 0.0f) basalt::log::info("basalt verify", "route-prior is off: it needs the device-planned MoE tail");
         route_tail_skip_ = 0;
