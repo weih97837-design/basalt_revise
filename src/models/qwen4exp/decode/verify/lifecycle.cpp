@@ -169,6 +169,10 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         err = "verify: the stage's layer range or its hand-off buffers are wrong";
         return false;
     }
+    if (basalt::kernels::loop_plan().on() && (lb_ != 0 || le_ != g.n_layers)) {
+        err = "verify: --loop runs the whole model on one card (no layer split)";
+        return false;
+    }
     const WeightRef* wo = wt.find("output.weight");
     if (wo == nullptr) { err = "verify: output.weight is missing"; return false; }
     n_vocab_ = wo->ne1;
@@ -240,6 +244,11 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         ple_ = b.take<float>(T * N); emb_ = b.take<float>(T * N); R_ = b.take<float>(T * HC * N);
         mixed_ = b.take<float>(T * N); bo_ = b.take<float>(T * N);
         inj_ = b.take<float>(T * HC); inj2_ = b.take<float>(T * HC);
+        loop_ = basalt::kernels::LoopScratch{};
+        if (basalt::kernels::loop_plan().on()) {   // --loop: the operators' scratch for the window's rows
+            uint8_t* lm = b.take<uint8_t>(basalt::kernels::loop_scratch_bytes((int64_t) T));
+            if (lm != nullptr) loop_.carve(lm, (int64_t) T);
+        }
         lo_ = b.take<float>(T * (uint64_t) g.hc_lr); rs_ = b.take<float>(T * HC); xn_ = b.take<float>(T * HC * N);
         xq_ = b.take<uint8_t>(basalt::kernels::native_q8_1_bytes(max_in, (int) T));
         sh_xq_ = b.take<uint8_t>(basalt::kernels::native_q8_1_bytes(max_in, (int) T));
@@ -396,6 +405,11 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             ar_forced_ = diagnostics().zero_doorbell;
             all_resident_ = all_ok || ar_forced_;
         }
+    }
+    // --loop runs the band's experts in every pass: they must all be in VRAM
+    if (basalt::kernels::loop_plan().on() && !all_resident_) {
+        err = "verify: --loop needs every expert in VRAM (raise the expert cache or lower the context)";
+        return false;
     }
     device_plan_ = false;
     if (all_resident_ || device_plan_) {

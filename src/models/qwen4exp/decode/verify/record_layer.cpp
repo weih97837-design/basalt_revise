@@ -64,7 +64,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
     }
     // the previous layer's FFN write, folded into this layer's first read (a control vector after it has
     // already applied it)
-    bool pending = l > 0 && !cvec().covers(l - 1);
+    bool pending = prev_layer() >= 0 && !cvec().covers(prev_layer()) && !prev_hooked();
     if (comb_def && !(dec_hc && pending && !(l == 1 && ple_on))) flush_comb();
     if (l == 1 && ple_on) {
         if (!ple_side && v_.ple_dev_ != nullptr && !v_.batch_rec_) {   // --exp ple_dev: no host rows to wait for
@@ -171,7 +171,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
             wout->native_data && dense_tc_pair_supported(wqkv->native_type, wg->native_type, (int) N) &&
             dense_tc_supported(wout->native_type, (int) ZV) &&
             dense_tc_type_on(wout->native_type)) {
-            const int64_t gi = gdn_idx[(size_t) l];
+            const int64_t gi = gdn_idx[(size_t) step];
             ma.T = n;
             ma.xq = v_.xq_;
             ma.wq = wqkv->native_data; ma.wz = wg->native_data; ma.wo = wout->native_data;
@@ -194,15 +194,17 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
     }
     if (!v_.batch_rec_ && n == 1 && !is_qsa_layer(g, l)) {   // the commit passes the layers the window wrote in place
         std::vector<uint8_t>& ip = v_.in_place_[v_.ar_off_ ? 1 : 0];
-        const size_t gi = (size_t) gdn_idx[(size_t) l];
+        const size_t gi = (size_t) gdn_idx[(size_t) step];
         if (ip.size() <= gi) ip.resize(gi + 1, 0);
         ip[gi] = mid_ok && ma.in_place ? 1 : 0;
     }
     {
         // the read's first kernel follows a combine, copy or wait: a plain launch, except after the device-planned
         // tail's combine kernel (PDL2) or the tensor-core experts' last kernel (down, or the window's combine)
-        const bool after_tiles = l > v_.lb_ && !dm && v_.ar_on() && v_.tile_layer(l - 1) && !cvec().covers(l - 1);
-        const bool after_kernel = pdl && (dm || after_tiles) && dec_hc && l > v_.lb_ && !(l == 1 && ple_on);
+        const bool after_tiles = prev_layer() >= v_.lb_ && !dm && v_.ar_on() && v_.tile_layer(prev_layer()) &&
+                                 !cvec().covers(prev_layer()) && !prev_hooked();
+        const bool after_kernel = pdl && (dm || after_tiles) && dec_hc && prev_layer() >= v_.lb_ && !(l == 1 && ple_on) &&
+                                  !prev_hooked();
         PdlScope ps(pdl, !after_kernel);
         if (dec_hc) {
             HcFusedArgs h = hc_args(0, pending, v_.inj2_, v_.inj_);
@@ -217,7 +219,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
                            dec_gdnf_mode() != 0);
             // a QSA layer's query projection follows (qsaf_wide path): its blocks start with the read
             if (read_q8 && is_qsa_layer(g, l) && N == 2560 && n <= kVerifySegMaxT) {
-                const QsaState& st0 = ss.qsa_states[qsa_idx[(size_t) l]];
+                const QsaState& st0 = ss.qsa_states[qsa_idx[(size_t) step]];
                 h.next_early = st0.kv_int8 && !st0.kv_rot && !st0.kv_hybrid && !st0.kv_q4 &&
                                qsa_dec_fused_supported(s) &&
                                v_.qs_[0] != nullptr;
@@ -239,7 +241,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
     stamp(l, 1);
     // the block drafter's taps of layer l - 1: layer l's block input (the hc read's mixed rows), what the drafter was
     // trained on
-    for (size_t k = 0; k < v_.df_layers_.size() && v_.df_taps_ != nullptr; ++k)
+    for (size_t k = 0; k < v_.df_layers_.size() && v_.df_taps_ != nullptr && tap_run(l); ++k)
         if (v_.df_layers_[k] + 1 == l)
             cudaMemcpy2DAsync(v_.df_taps_ + k * N, (size_t) v_.df_ld_ * sizeof(float), v_.mixed_, (size_t) N * sizeof(float),
                               (size_t) N * sizeof(float), (size_t) n, cudaMemcpyDeviceToDevice, cs);
@@ -331,11 +333,12 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
                 routed = true;
             }
             const WeightRef* next_norm = nullptr;
-            if (l + 1 < g.n_layers) next_norm = LayerView(wt, l + 1).get("hc_attn_norm.weight");
+            const bool nx = lp.on() ? more() : l + 1 < g.n_layers;   // the next run's layer (--loop: the next step's)
+            if (nx) next_norm = LayerView(wt, lp.on() ? next_layer() : l + 1).get("hc_attn_norm.weight");
             else next_norm = wt.find("output_hc_norm.weight");
             if (next_norm != nullptr) { h.pf[0] = next_norm->data; h.pf_bytes[0] = (size_t) HC * N * sizeof(float); }
-            if (l + 1 < g.n_layers) {
-                const LayerView nv(wt, l + 1);
+            if (nx) {
+                const LayerView nv(wt, lp.on() ? next_layer() : l + 1);
                 hc_pf_next(h, nv.get("hc_attn_down.weight"), nv.get("hc_attn_up.weight"));
             }
             hc_fused_read(h, cs);

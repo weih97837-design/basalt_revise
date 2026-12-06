@@ -66,6 +66,7 @@ bool MtpDrafter::plan_bytes(const MtpFiles& files, const ModelGeometry& g, uint6
 
 ModelGeometry MtpDrafter::draft_geometry(const MtpFiles& files, const ModelGeometry& g) {
     ModelGeometry d = g;
+    d.loop_extra = 0;   // the MTP head runs once: --loop's extra steps are the main model's
     const uint64_t blob = basalt::kernels::cpu::q2_blob_bytes(g.n_embd, g.n_ff);
     if (blob > 0 && files.experts.size() >= blob) d.n_expert = (int64_t) (files.experts.size() / blob);
     return d;

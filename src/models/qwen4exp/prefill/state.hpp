@@ -10,6 +10,7 @@
 #include "basalt/kernels/cpu/pool.hpp"
 #include "basalt/models/qwen4exp/geometry.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa.hpp"
+#include "basalt/models/qwen4exp/kernels/loop.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_stream.hpp"
 #include "basalt/prefill/moe_mmq.hpp"
 #include "basalt/core/peer_experts.hpp"
@@ -49,6 +50,8 @@ struct Prefill::Impl {
     bool mixed32_ok = true;
     // the MoE half's combine, left to the next hc read (hc_read's cb) instead of written to bo; comb.Dm null: none
     HcCombine comb;
+    // --loop: the operators' scratch for the chunk's rows (kernels/loop.hpp); empty without a loop
+    basalt::kernels::LoopScratch loop;
     float* mixed32(int64_t T, void* stream);
     // the BF16 hyper-connection matrices' rows (a pack without int8 or FP8 ones): the normed rows' BF16 image, the
     // bottleneck's, the gated rows

@@ -5,6 +5,7 @@
 #include "basalt/core/progress.hpp"
 #include "basalt/models/qwen4exp/decode/layout.hpp"
 #include "basalt/models/qwen4exp/kernels/cvec.hpp"
+#include "basalt/models/qwen4exp/kernels/loop.hpp"
 #include "basalt/models/qwen4exp/prefill/kernels.hpp"
 #include "basalt/prefill/i8_gemm.hpp"
 #include <algorithm>
@@ -106,7 +107,10 @@ bool Prefill::Run::Chunk::layer(int64_t l) {
         // the attention half reads only the BF16 and FP16 images of the mixed rows; the block drafter's taps of layer
         // l - 1 are this layer's block input, so at their layer the fp32 rows too
         int tap = -1;
-        for (size_t k = 0; half == 0 && k < owner.df_layers_.size() && owner.df_taps_ != nullptr; ++k)
+        // --loop: the tap of layer l - 1 is the block input of the run after that layer's last run
+        const basalt::kernels::LoopPlan& lp = basalt::kernels::loop_plan();
+        const bool tap_run = !lp.on() || (step > 0 && lp.step_layer(step - 1) == l - 1 && lp.step_last(step - 1));
+        for (size_t k = 0; half == 0 && tap_run && k < owner.df_layers_.size() && owner.df_taps_ != nullptr; ++k)
             if (owner.df_layers_[k] + 1 == l) tap = (int) k;
         // the FP32 rows: the taps, and the BF16 path's FFN half; the int8 path's FFN half reads mixed_h (m.mixed32())
         float* mixed32 = tap < 0 ? nullptr : m.mixed;
@@ -139,9 +143,12 @@ bool Prefill::Run::Chunk::layer(int64_t l) {
         }
         // ---- the hyper-connection write of this half; fused with the next half's read when nothing else touches R
         // in between (not the stage's last half, not before the PLE block of layer 1, not under a control vector)
-        const int64_t nl = half == 0 ? l : l + 1;
-        const bool fuse = nl < LE && !(half == 1 && nl == 1 && ple_on) &&
-                          !(half == 1 && basalt::kernels::cvec().covers(l));
+        // the next run's layer: --loop's schedule goes on to its next step, which a loop operator may precede
+        const bool more = lp.on() ? step + 1 < lp.steps() : l + 1 < LE;
+        const int64_t nl = half == 0 ? l : (lp.on() ? (more ? lp.step_layer(step + 1) : LE) : l + 1);
+        const bool hooked = half == 1 && lp.hook_after(step);
+        const bool fuse = (half == 0 || more) && nl < LE && !(half == 1 && nl == 1 && ple_on) &&
+                          !(half == 1 && basalt::kernels::cvec().covers(l)) && !hooked;
         if (fuse) {
             const core::LayerView vn(*m.wt, nl);
             const char* pn = half == 0 ? "hc_ffn_" : "hc_attn_";
@@ -168,6 +175,11 @@ bool Prefill::Run::Chunk::layer(int64_t l) {
             gr_write(m.Rb, m.bo, m.inj, T, m.cs);
         }
         m.comb = HcCombine{};
+        if (hooked) {   // --loop: the operators after this run, over the FP32 rows
+            r_widen(m.Rb, T * D, m.cs);
+            basalt::kernels::loop_after_step(step, m.R, T, D, m.loop, m.cs);
+            r_narrow(m.Rb, T * D, m.cs);
+        }
         if (half == 1 && basalt::kernels::cvec().covers(l)) {   // --control-vector-scaled, over the FP32 rows
             r_widen(m.Rb, T * D, m.cs);
             basalt::kernels::cvec_apply(m.R, l, T, D, nullptr, 0, nullptr, 0, false, m.cs);

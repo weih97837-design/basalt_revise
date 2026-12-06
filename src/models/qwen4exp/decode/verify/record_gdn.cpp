@@ -29,7 +29,7 @@ bool Verifier::WindowRecorder::gdn(int64_t l, const LayerView& v, bool read_q8, 
     if (!native_of(wqkv, v.name("attn_qkv.weight"), err) || !native_of(wg, v.name("attn_gate.weight"), err) ||
         !native_of(wout, v.name("ssm_out.weight"), err))
         return false;
-    const int64_t gi = gdn_idx[(size_t) l];
+    const int64_t gi = gdn_idx[(size_t) step];
     float* state = ss.gdn_state + (size_t) (gi - ss.gdn_ord0) * gdn_floats;
     float* conv = state + (uint64_t) g.ssm_state_size * g.ssm_v_heads * g.ssm_state_size;
     float* qkv = v_.qkv_L_ + (size_t) gi * MT * C;

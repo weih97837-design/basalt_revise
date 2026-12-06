@@ -80,7 +80,14 @@ bool Prefill::Run::Chunk::execute() {
     if (!inputs()) return false;
     if (!start_stream()) return false;
     m.ahead_layer[0] = m.ahead_layer[1] = m.guess_layer = -1;
+    const basalt::kernels::LoopPlan& lp = basalt::kernels::loop_plan();
+    if (lp.on()) {   // --loop: the whole schedule (a loop runs one stage: LB 0, LE n_layers)
+        for (step = 0; step < lp.steps(); ++step)
+            if (!layer(lp.step_layer(step))) return false;
+        return true;
+    }
     for (int64_t l = LB; l < LE; ++l) {
+        step = l;
         if (!layer(l)) return false;
     }
     return true;

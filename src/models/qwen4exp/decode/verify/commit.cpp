@@ -48,6 +48,7 @@ basalt::kernels::GdnCommitLayers Verifier::commit_gdn_args() const {
     basalt::kernels::GdnCommitLayers ga = commit_gdn_layer(gdn_index);
     ga.n_layers = 0;
     for (int64_t l = lb_; l < le_; ++l) ga.n_layers += is_qsa_layer(g, l) ? 0 : 1;
+    if (basalt::kernels::loop_plan().on()) ga.n_layers = (int) g.n_gdn_layers();   // --loop: every run's state
     if (lazy_on()) ga.n_layers = std::min(ga.n_layers, 1);
     return ga;
 }
@@ -124,20 +125,32 @@ bool Verifier::capture_commit(std::string& err) {
             qa.pos = commit_ + 2; qa.epsilon = EPS; qa.n_tok = (int) MT;
             // the kept rows rotate as the window's appends did (pos_ holds them until the next window, after this graph)
             qa.rope_pos = pos_ + MT * g.n_head; qa.rope_stride = (int) g.n_head_kv;
-            for (int64_t l = lb_; l < le_ && ok; ++l) {
+            // the stage's QSA runs (--loop: every step's, in launches of kQsaCommitMaxLayers)
+            const basalt::kernels::LoopPlan& lp = basalt::kernels::loop_plan();
+            const int64_t i0 = lp.on() ? 0 : lb_, i1 = lp.on() ? lp.steps() : le_;
+            int64_t done = 0;   // the runs already committed by an earlier launch
+            for (int64_t i = i0; i < i1 && ok; ++i) {
+                const int64_t l = lp.on() ? lp.step_layer(i) : i;
                 if (!is_qsa_layer(g, l)) continue;
+                if (qa.n_layers >= kQsaCommitMaxLayers) {
+                    if (!lp.on()) { ok = false; break; }
+                    native_qsa_indexer_commit_layers(qa, s, rope_scaling(), cm_);
+                    done += qa.n_layers;
+                    qa.n_layers = 0;
+                }
                 const LayerView v(*wt_, l);
                 const WeightRef* wikn = need(v, "indexer.k_norm.weight", err);
-                if (!wikn || qa.n_layers >= kQsaCommitMaxLayers) { ok = false; break; }
-                const QsaState& st = ss.qsa_states[qsa_index + qa.n_layers];
+                if (!wikn) { ok = false; break; }
+                const int64_t o = qsa_index + done + qa.n_layers;
+                const QsaState& st = ss.qsa_states[o];
                 QsaCommitLayer& q = qa.layer[qa.n_layers++];
-                q.raw = idx_raw_L_ + (size_t) ((qsa_index + qa.n_layers - 1) * MT) * ID;
-                q.tail_snap = tail_snap_ + (size_t) (qsa_index + qa.n_layers - 1) * TS;
+                q.raw = idx_raw_L_ + (size_t) (o * MT) * ID;
+                q.tail_snap = tail_snap_ + (size_t) o * TS;
                 q.gamma = (const float*) wikn->data;
                 q.tail = st.idx_tail; q.dead = st.idx_dead; q.pooled = st.idx_pooled; q.block_pos = st.idx_block_pos;
                 q.max_cells = (int) st.max_cells; q.pooled_stride = (int) st.idx_pooled_stride;
             }
-            if (ok) native_qsa_indexer_commit_layers(qa, s, rope_scaling(), cm_);
+            if (ok && qa.n_layers > 0) native_qsa_indexer_commit_layers(qa, s, rope_scaling(), cm_);
             if (ok && ss.ple.ready() && ple_stage()) copy_indexed(ss.ple.hist, hist_snap_, HS, commit_ + 1, HS, cm_);
             if (ok) gdn_commit_layers_dyn(ga, commit_ctl_, cm_, kCommitBlocks);
         }
@@ -171,6 +184,11 @@ bool Verifier::commit_in_window() const {
     if (last_t_ != 1 || last_batch_ || in_place_run_ < 0 || lazy_on() || gs_split_ || gs_commit_pending_) return false;
     const std::vector<uint8_t>& ip = in_place_[in_place_run_];
     int64_t gi = 0;
+    if (basalt::kernels::loop_plan().on()) {   // --loop: every run's state
+        for (; gi < g.n_gdn_layers(); ++gi)
+            if ((size_t) gi >= ip.size() || ip[(size_t) gi] == 0) return false;
+        return true;
+    }
     for (int64_t l = 0; l < lb_; ++l) gi += is_qsa_layer(g, l) ? 0 : 1;
     for (int64_t l = lb_; l < le_; ++l) {
         if (is_qsa_layer(g, l)) continue;

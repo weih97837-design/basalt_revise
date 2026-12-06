@@ -1,6 +1,7 @@
 #include "basalt/core/load_progress.hpp"
 #include "basalt/model/rope_flags.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
+#include "basalt/models/qwen4exp/kernels/loop.hpp"
 #include "models/qwen4exp/meta.hpp"
 #include "context.hpp"
 
@@ -150,6 +151,34 @@ int model(Context& context) {
     std::vector<std::pair<int32_t, int32_t>> profile_loaded;
     if (!o.expert_profile_save.empty()) profile_loaded = profile;
 
+    // --loop (kernels/loop.hpp): the band's extra passes; every step's state is sized from g.loop_extra
+    if (!o.loop_path.empty()) {
+        std::string lerr;
+        if (!basalt::kernels::loop_load(o.loop_path, o.loop_passes, (int) g.n_layers, (int) g.hc, (int) g.n_embd, 1e-6f, lerr)) {
+            basalt::log::error("basalt generate", "--loop %s: %s", o.loop_path.c_str(), lerr.c_str());
+            return 2;
+        }
+        const basalt::kernels::LoopPlan& lp = basalt::kernels::loop_plan();
+        const char* why = nullptr;
+        if (lp.core_start % g.qsa_interval != 0 || (lp.core_end - lp.core_start) % g.qsa_interval != 0)
+            why = "the band must start and end on a multiple of the QSA interval";
+        else if (lp.core_start <= g.ple_layer) why = "the band must start after the PLE layer";
+        else if (!o.cvec_files.empty()) why = "a control vector is loaded (--control-vector): not with a loop";
+        else if (*context.multi_gpu || o.peer_device >= 1) why = "one GPU only (no layer split, no peer card)";
+        if (why != nullptr) {
+            basalt::log::error("basalt generate", "--loop: %s", why);
+            return 2;
+        }
+        g.loop_extra = (int64_t) (lp.passes - 1) * (lp.core_end - lp.core_start);
+        o.batch = 0;   // one slot: requests run one at a time (the batch windows do not take a loop)
+        if (o.conversation_cache_mib > 0 || o.conversation_cache_disk_mib > 0) {
+            basalt::log::warn("basalt generate", "--loop: conversation caching is off (its snapshots do not hold the loop's states)");
+            o.conversation_cache_mib = 0;
+            o.conversation_cache_disk_mib = 0;
+        }
+        basalt::log::info("basalt generate", "loop: layers [%d, %d) run %d times (%lld layer runs a token)", lp.core_start,
+                          lp.core_end, lp.passes, (long long) lp.steps());
+    }
     context.g = &g;
     context.K = &K;
     context.skip = &skip;

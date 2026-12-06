@@ -329,6 +329,11 @@ bool Prefill::carve(size_t T, void* alloc) {
     bool ok = true;
     m.R = o.take<float>(T * D, ok);
     m.Rb = (uint16_t*) m.R;
+    m.loop = basalt::kernels::LoopScratch{};
+    if (basalt::kernels::loop_plan().on()) {   // --loop: the operators' scratch for the chunk's rows
+        uint8_t* lb = o.take<uint8_t>(basalt::kernels::loop_scratch_bytes((int64_t) T), ok);
+        if (lb != nullptr) m.loop.carve(lb, (int64_t) T);
+    }
     m.inj = o.take<float>(T * HC, ok);
     m.grs = o.take<float>(T * HC, ok);   // the row scales: written by the hc read, read by the next mix
     m.mixed = o.take<float>(T * N, ok); m.mixed_bf = o.take<uint16_t>(T * N, ok);

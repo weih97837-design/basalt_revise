@@ -19,7 +19,11 @@ uint64_t Verifier::pair_snapshot_bytes(const ModelGeometry& g, const SessionStat
     const uint64_t gdn_floats = (uint64_t) g.ssm_state_size * g.ssm_v_heads * g.ssm_state_size +
                                 (uint64_t) g.ssm_conv_channels * (g.ssm_d_conv - 1);
     uint64_t n_gdn = 0, n_qsa = 0;
-    for (int64_t l = lb; l < le; ++l) (is_qsa_layer(g, l) ? n_qsa : n_gdn) += 1;
+    if (basalt::kernels::loop_plan().on()) {   // --loop: the state counts over the steps (lb = 0, le = n_layers)
+        n_gdn = (uint64_t) g.n_gdn_layers();
+        n_qsa = (uint64_t) g.n_qsa_layers();
+    } else
+        for (int64_t l = lb; l < le; ++l) (is_qsa_layer(g, l) ? n_qsa : n_gdn) += 1;
     return n_gdn * gdn_floats * 4 + n_qsa * (uint64_t) (kPairRows * g.idx_key_dim + 4) * 4 + 256;
 }
 
@@ -35,7 +39,8 @@ bool Verifier::pl_save(std::string& err) {
                                 (uint64_t) g.ssm_conv_channels * (g.ssm_d_conv - 1);
     int64_t gdn0 = 0, n_gdn = 0, qsa0 = 0;
     for (int64_t l = 0; l < lb_; ++l) (is_qsa_layer(g, l) ? qsa0 : gdn0) += 1;
-    for (int64_t l = lb_; l < le_; ++l) n_gdn += is_qsa_layer(g, l) ? 0 : 1;
+    if (loop_plan().on()) n_gdn = g.n_gdn_layers();   // --loop: all steps' state (gdn0 = 0, lb_ = 0)
+    else for (int64_t l = lb_; l < le_; ++l) n_gdn += is_qsa_layer(g, l) ? 0 : 1;
     float* const snap = (float*) pair_snap_;
     if (n_gdn > 0 &&
         cudaMemcpyAsync(snap, ss.gdn_state + (size_t) (gdn0 - ss.gdn_ord0) * gdn_floats, (size_t) n_gdn * gdn_floats * 4,
@@ -58,7 +63,8 @@ bool Verifier::pl_restore(std::string& err) {
                                 (uint64_t) g.ssm_conv_channels * (g.ssm_d_conv - 1);
     int64_t gdn0 = 0, n_gdn = 0;
     for (int64_t l = 0; l < lb_; ++l) gdn0 += is_qsa_layer(g, l) ? 0 : 1;
-    for (int64_t l = lb_; l < le_; ++l) n_gdn += is_qsa_layer(g, l) ? 0 : 1;
+    if (loop_plan().on()) n_gdn = g.n_gdn_layers();   // --loop: all steps' state (gdn0 = 0, lb_ = 0)
+    else for (int64_t l = lb_; l < le_; ++l) n_gdn += is_qsa_layer(g, l) ? 0 : 1;
     if (n_gdn > 0 &&
         cudaMemcpyAsync(ss.gdn_state + (size_t) (gdn0 - ss.gdn_ord0) * gdn_floats, pair_snap_, (size_t) n_gdn * gdn_floats * 4,
                         cudaMemcpyDeviceToDevice, cs_) != cudaSuccess) {
@@ -80,17 +86,24 @@ bool Verifier::pl_qsa_copy(bool save, std::string& err) {
     SessionState& ss = *ss_;
     const uint64_t gdn_floats = (uint64_t) g.ssm_state_size * g.ssm_v_heads * g.ssm_state_size +
                                 (uint64_t) g.ssm_conv_channels * (g.ssm_d_conv - 1);
-    int64_t n_gdn = 0, qsa0 = 0;
-    for (int64_t l = 0; l < lb_; ++l) qsa0 += is_qsa_layer(g, l) ? 1 : 0;
-    for (int64_t l = lb_; l < le_; ++l) n_gdn += is_qsa_layer(g, l) ? 0 : 1;
+    int64_t n_gdn = 0, qsa0 = 0, n_qsa = 0;
+    if (loop_plan().on()) {   // --loop: the QSA ordinals are the steps' (qsa0 = 0, n_qsa = all QSA steps)
+        n_gdn = g.n_gdn_layers();
+        n_qsa = g.n_qsa_layers();
+    } else {
+        for (int64_t l = 0; l < lb_; ++l) qsa0 += is_qsa_layer(g, l) ? 1 : 0;
+        for (int64_t l = lb_; l < le_; ++l) {
+            if (is_qsa_layer(g, l)) ++n_qsa;
+            else ++n_gdn;
+        }
+    }
     const int64_t ID = g.idx_key_dim;
     float* buf = (float*) pair_snap_ + (size_t) n_gdn * gdn_floats;
     const int64_t block = (int64_t) shapes_of(g).idx_block;
     WordCopyList list;
     int64_t q = qsa0;
-    for (int64_t l = lb_; l < le_; ++l) {
-        if (!is_qsa_layer(g, l)) continue;
-        const QsaState& st = ss.qsa_states[q++ - 0];
+    for (int64_t k = 0; k < n_qsa; ++k) {
+        const QsaState& st = ss.qsa_states[q++];
         const int64_t b0 = snap_pos0_ / block;
         const int64_t rows = std::max<int64_t>(0, std::min<int64_t>(kPairRows, st.idx_pooled_rows - b0));
         float* const mine = buf;

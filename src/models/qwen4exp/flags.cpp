@@ -103,6 +103,8 @@ bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& co
         if (o.drafter != "mtp" && o.drafter != "dflash2") { basalt::log::error("basalt", "--drafter: mtp or dflash2"); { code = 2; return true; } }
     }
     else if (a == "--mtp-max-t") o.mtp_max_t = std::max(0, std::atoi(args.next("--mtp-max-t")));
+    else if (a == "--loop") o.loop_path = args.next("--loop");
+    else if (a == "--loop-passes") o.loop_passes = std::max(0, std::atoi(args.next("--loop-passes")));
     else if (a == "--control-vector") o.cvec_files.push_back({args.next("--control-vector"), 1.0f});
     else if (a == "--control-vector-scaled") {
         // FILE:SCALE, comma-separated; the LAST colon splits

@@ -26,6 +26,7 @@ using namespace verify_detail;
 bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& err) {
     const OnDevice on_device(device_);
     if (g_ == nullptr || ss_ == nullptr) { err = "verify: init_slots before init"; return false; }
+    if (basalt::kernels::loop_plan().on()) { err = "verify: --loop runs one slot (no batch windows)"; return false; }
     if (slots.empty() || (int) slots.size() > basalt::kernels::kMaxBatchSlots) {
         err = "verify: init_slots needs 1.." + std::to_string(basalt::kernels::kMaxBatchSlots) + " sessions";
         return false;

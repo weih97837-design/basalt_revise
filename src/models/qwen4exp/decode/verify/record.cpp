@@ -47,13 +47,35 @@ bool Verifier::WindowRecorder::run() {
     if (!intact("the inputs", -1)) return false;
     fuse_head_gr = (v_.le_ == g.n_layers) && (v_.head_ != nullptr && v_.head_->loaded()) &&
                               !cvec().covers(g.n_layers - 1);
-    if (!pre(v_.lb_)) return intact("the mixer and router", v_.lb_) && false;
-    if (!intact("the mixer and router", v_.lb_)) return false;
-    for (int64_t l = v_.lb_; l < v_.le_; ++l) {
-        if (!post(l)) return intact("the experts and combine", l) && false;
-        if (!intact("the experts and combine", l)) return false;
-        if (l + 1 < v_.le_ && !pre(l + 1)) return intact("the mixer and router", l + 1) && false;
-        if (l + 1 < v_.le_ && !intact("the mixer and router", l + 1)) return false;
+    if (lp.on()) {   // --loop: the schedule's steps (a loop runs one stage: lb 0, le n_layers)
+        step = 0;
+        if (!pre(lp.step_layer(0))) return intact("the mixer and router", 0) && false;
+        for (step = 0; step < lp.steps(); ++step) {
+            const int64_t l = lp.step_layer(step);
+            if (!post(l)) return intact("the experts and combine", l) && false;
+            if (!intact("the experts and combine", l)) return false;
+            if (step + 1 >= lp.steps()) break;
+            ++step;
+            const int64_t ln = lp.step_layer(step);
+            const bool ok = pre(ln);
+            --step;
+            if (!ok) return intact("the mixer and router", ln) && false;
+            if (!intact("the mixer and router", ln)) return false;
+        }
+        step = lp.steps() - 1;
+    } else {
+        step = v_.lb_;
+        if (!pre(v_.lb_)) return intact("the mixer and router", v_.lb_) && false;
+        if (!intact("the mixer and router", v_.lb_)) return false;
+        for (int64_t l = v_.lb_; l < v_.le_; ++l) {
+            step = l;
+            if (!post(l)) return intact("the experts and combine", l) && false;
+            if (!intact("the experts and combine", l)) return false;
+            step = l + 1;
+            if (l + 1 < v_.le_ && !pre(l + 1)) return intact("the mixer and router", l + 1) && false;
+            if (l + 1 < v_.le_ && !intact("the mixer and router", l + 1)) return false;
+        }
+        step = v_.le_ - 1;
     }
     if (lz_open) cudaStreamWaitEvent(cs, v_.lz_join_, 0);
     if (v_.le_ < g.n_layers) {   // a layer split's earlier stage: hand the residual on, no head

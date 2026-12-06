@@ -144,6 +144,10 @@ struct Options : CommonOptions {
     int cvec_first = -1, cvec_last = -1;   ///< llama.cpp's defaults: 1 .. the last layer
     int cvec_mode = 1;                     ///< 0 = project, 1 = add (llama.cpp's default)
     int cvec_single = -1;                  ///< --cvec-dir single:L (project mode): layer L's direction everywhere
+    /// --loop PATH: a looped sidecar (.safetensors, kernels/loop.hpp) whose band of layers runs more than once per token;
+    /// --loop-passes N overrides the file's num_passes (0 = the file's).  Empty = off.
+    std::string loop_path;
+    int loop_passes = 0;
     /// --serve: also keep a checkpoint every N freshly read prompt tokens (0 = only at the last turn boundary)
     int64_t prompt_cache_every = 16384;
 };

@@ -170,11 +170,11 @@ bool check_all(const WeightTable& table, const ModelGeometry& g, std::string& er
     // The split is derived twice over in the model definition - the interval and an explicit ratio array -
     // and both give 36 GDN and 12 QSA.  Counting them here is the check that the LAYER TYPE PREDICATE and
     // the pack agree, which no per-tensor shape check can see.
-    if (n_qsa != g.n_qsa_layers() || n_gdn != g.n_gdn_layers()) {
+    if (n_qsa != g.n_layers / g.qsa_interval || n_gdn != g.n_layers - g.n_layers / g.qsa_interval) {
         char buf[256];
         std::snprintf(buf, sizeof buf, "layer split is %lld QSA / %lld GDN, the geometry says %lld / %lld",
-                      (long long) n_qsa, (long long) n_gdn, (long long) g.n_qsa_layers(),
-                      (long long) g.n_gdn_layers());
+                      (long long) n_qsa, (long long) n_gdn, (long long) (g.n_layers / g.qsa_interval),
+                      (long long) (g.n_layers - g.n_layers / g.qsa_interval));
         err = buf;
         return false;
     }

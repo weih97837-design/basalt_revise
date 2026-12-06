@@ -72,10 +72,19 @@ struct ModelGeometry {
     int64_t ple_dim = 160;
     int64_t ple_eos = 248044;
 
+    /// --loop: the extra layer runs of a forward (kernels/loop.hpp), each with a state of its own.  The looped band
+    /// starts and ends on a multiple of `qsa_interval`, so step i of the schedule is a QSA run exactly when
+    /// `i % qsa_interval == qsa_interval - 1`, as for a layer: the state ordinals count steps the way they count layers.
+    int64_t loop_extra = 0;
+
     int64_t hc_dim() const { return hc * n_embd; }
-    /// `layer % qsa_interval == qsa_interval - 1` is full attention.  Derived, not a second list.
-    int64_t n_qsa_layers() const { return n_layers / qsa_interval; }
-    int64_t n_gdn_layers() const { return n_layers - n_qsa_layers(); }
+    /// The layer runs of one forward: n_layers, plus the --loop band's extra passes.  The state (GDN rows, QSA
+    /// states) is per run; the weights are per layer.
+    int64_t n_steps() const { return n_layers + loop_extra; }
+    /// `layer % qsa_interval == qsa_interval - 1` is full attention.  Derived, not a second list.  Counted over the
+    /// runs: these are the counts of the per-sequence states.
+    int64_t n_qsa_layers() const { return n_steps() / qsa_interval; }
+    int64_t n_gdn_layers() const { return n_steps() - n_qsa_layers(); }
 };
 
 /// True for the full-attention layers.  the model definition gives this twice over - `full_attention_interval

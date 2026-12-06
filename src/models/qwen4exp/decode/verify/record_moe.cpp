@@ -216,7 +216,7 @@ bool Verifier::WindowRecorder::post(int64_t l) {
                             ring, cs, !v_.dm_->tags, tag_done, v_.dm_->tags ? v_.m_flag_ : nullptr, v_.dm_->cseen,
                             sh_read ? v_.sh_g_ : nullptr);
         } catch (const std::exception& e) { err = "verify combine: " + std::string(e.what()); return false; }
-    } else if (n == 1 && l + 1 < v_.le_ && !cvec().covers(l) && dec_hc && K <= 16) {
+    } else if (n == 1 && more() && !cvec().covers(l) && !hooked() && dec_hc && K <= 16) {
         // a one-token step: the next layer's first read forms it (flush_comb when that read does not apply it); a
         // wide window keeps the kernel, whose work the read would repeat per token
         comb_def = true;
@@ -250,6 +250,12 @@ bool Verifier::WindowRecorder::layer_tail(int64_t l) {
         }
     } else if (cvec().covers(l)) {
         cvec_apply(Rt(0), l, n, HC * N, v_.bo_, N, v_.inj2_, HC, true, cs);
+    } else if (hooked()) {   // --loop: the layer's write, then the operators after this step
+        if (comb_def) flush_comb();
+        for (int t = 0; t < T; ++t) gr_write(Rt(t), v_.bo_ + t * N, v_.inj2_ + t * HC, gs, Rt(t), cs);
+        try {
+            loop_after_step(step, Rt(0), n, HC * N, v_.loop_, cs);
+        } catch (const std::exception& e) { err = std::string("verify loop: ") + e.what(); return false; }
     }
     return true;
 }

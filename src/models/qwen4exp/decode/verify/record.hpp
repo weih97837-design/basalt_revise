@@ -11,6 +11,7 @@
 #include "basalt/models/qwen4exp/kernels/verify_kernels.hpp"
 #include "basalt/models/qwen4exp/kernels/dec_moe.hpp"
 #include "basalt/models/qwen4exp/kernels/fused_gr.hpp"
+#include "basalt/models/qwen4exp/kernels/loop.hpp"
 #include <string>
 #include <vector>
 
@@ -34,6 +35,17 @@ struct Verifier::WindowRecorder {
         if (v_.prof_on_) kernels::gpu_stamp(v_.prof_, (int) (l * kProfPer + i), cs);
     }
     bool lazy_layer(int64_t l) const { return lazy && l < v_.le_ && gdn_idx[(size_t) l] > gdn_first; }
+    // --loop (kernels/loop.hpp): `step` is the schedule's step being recorded; without a loop it is the layer.  The
+    // state ordinals are per step, the weights per layer.
+    const kernels::LoopPlan& lp = kernels::loop_plan();
+    int64_t step = 0;
+    int64_t prev_layer() const { return lp.on() ? (step > 0 ? lp.step_layer(step - 1) : -1) : step - 1; }
+    bool prev_hooked() const { return step > 0 && lp.hook_after(step - 1); }   // a loop operator wrote R after it
+    bool hooked() const { return lp.hook_after(step); }
+    bool more() const { return lp.on() ? step + 1 < lp.steps() : step + 1 < v_.le_; }
+    int64_t next_layer() const { return lp.on() ? lp.step_layer(step + 1) : step + 1; }
+    // the block drafter's tap of layer l - 1 is read at the run after that layer's last run
+    bool tap_run(int64_t l) const { return !lp.on() || (step > 0 && lp.step_layer(step - 1) == l - 1 && lp.step_last(step - 1)); }
 
     Verifier& v_;
     int T;

@@ -133,6 +133,7 @@ struct Prefill::Run::Chunk {
     bool ple_pending = ple_on;
     cudaEvent_t ple_wait = nullptr;          // the side upload's event the compute stream still has to wait for
     int64_t qsa_index = 0, gdn_index = 0;
+    int64_t step = 0;   // the schedule's step this layer run is (kernels/loop.hpp; the layer index without --loop)
     // this chunk's stream - every non-resident expert of every layer, layer by layer in id order (entry
     // k lands in ring slot k % ring); a copy is issued once the entry `ring` before it is consumed (its slot's
     // `used` event recorded), so the copy stream never waits on an event that is not queued yet
