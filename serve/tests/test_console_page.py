@@ -523,7 +523,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8") + "\n" + fs.readFile
       placeholder: $("#log").children.map(c => c.textContent),
     };
     return out;
-  };`, Object.assign(ctx, { streams, logPaths, timers }));
+  };`, Object.assign(ctx, { streams, logPaths, timers, retries }));
 ctx.run().then(o => process.stdout.write(JSON.stringify(o)));
 """
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
