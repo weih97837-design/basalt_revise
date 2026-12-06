@@ -196,7 +196,7 @@ says where the dumps go, and `--trace-gap-ms` lets a long decode gap dump it on 
 Basalt refuses settings that would leave the machine without memory, and never shrinks what you asked for:
 
 - `--vram-reserve-mib` below 256 is refused on Windows and WSL2 (128 on Linux): less free VRAM makes the driver page GPU memory.
-- `--ram-reserve-mib` (default 8192) is the RAM left free for the rest of the system. The engine allocates its host buffers
+- `--ram-reserve-mib` (default 2048) is the RAM left free for the rest of the system. The engine allocates its host buffers
   first, or holds their RAM when it page-locks them later; the expert tiers then take the free RAM less the reserve and less
   the driver's tracking of the pages they pin (`RAM floor ...` in the start log). Flash-Next's copy and top-up also leave 2 GiB beside the reserve
   for the host memory the engine takes after they read the free RAM (CUDA graphs, the first request), so the free RAM settles
