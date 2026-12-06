@@ -735,6 +735,68 @@ class PleNvfp4Test(unittest.TestCase):
         ple.chunk_rows = 2
         self.assertEqual(b"".join(C._ple_nvfp4_job(j) for j in ple.jobs()), b"".join(want))
 
+    def test_iq4_nl_rows(self):
+        ple = C.ple_table(C.Checkpoint(self.d), S.PLE_DIM, quant="iq4_nl")
+        self.assertEqual((ple.rows, ple.nbytes, ple.type_name), (8, 8 * (S.PLE_DIM // 32) * 18, "IQ4_NL"))
+        want = []
+        for codes, scales in zip(self.codes, self.scales):
+            nib = np.empty((codes.shape[0], S.PLE_DIM), np.uint8)
+            nib[:, 0::2], nib[:, 1::2] = codes & 15, codes >> 4
+            mag = np.array(E2M1, np.float32)[nib & 7] * np.where(nib & 8, -1, 1).astype(np.float32)
+            sc = np.vectorize(ue4m3)(scales).astype(np.float32)
+            want.append(S.iq4_nl(mag * np.repeat(sc, 16, axis=1) * self.s2))
+        ple.chunk_rows = 2
+        got = b"".join(C._ple_nvfp4_job(j) for j in ple.jobs())
+        self.assertEqual(len(got), ple.nbytes)
+        self.assertEqual(got, b"".join(want))
+
+    @staticmethod
+    def ggml_nvfp4_rows(raw: bytes, dim: int, s2: float) -> np.ndarray:
+        """The engine's decode of NVFP4 rows (dequantize_nvfp4, artifact/dequant.hpp) times the table's scale."""
+        kv = np.array([0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12], np.float32)
+        blk = np.frombuffer(raw, np.uint8).reshape(-1, 36)
+        sc = np.vectorize(ue4m3)(blk[:, :4]).astype(np.float32) * 0.5
+        q = blk[:, 4:].reshape(-1, 4, 8)
+        out = np.empty((blk.shape[0], 4, 16), np.float32)
+        out[:, :, :8] = kv[q & 15] * sc[:, :, None]
+        out[:, :, 8:] = kv[q >> 4] * sc[:, :, None]
+        return out.reshape(-1, dim) * np.float32(s2)
+
+    def test_nvfp4_rows_keep_the_codes(self):
+        dim = 128   # whole 64-value blocks
+        rng = np.random.default_rng(7)
+        codes = rng.integers(0, 256, size=(4, dim // 2), dtype=np.uint8)
+        scales = rng.integers(0x20, 0x50, size=(4, dim // 16), dtype=np.uint8)
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            write_safetensors(d / "model-00001-of-00001.safetensors", {
+                f"{self.STEM}shard_0.weight": ("U8", codes.shape, codes.tobytes()),
+                f"{self.STEM}shard_0.weight_scale": ("F8_E4M3", scales.shape, scales.tobytes()),
+                self.STEM + "weight_scale_2": ("F32", (1,), self.s2.tobytes())})
+            (d / "config.json").write_text("{}")
+            ple = C.ple_table(C.Checkpoint(d), dim, quant="nvfp4")
+            self.assertEqual((ple.type_name, ple.type_id, ple.nbytes), ("NVFP4", 40, 4 * dim // 64 * 36))
+            self.assertEqual(ple.nvfp4_scale, float(self.s2))
+            got = b"".join(C._ple_nvfp4_job(j) for j in ple.jobs())
+        self.assertEqual(len(got), ple.nbytes)
+        nib = np.empty((4, dim), np.uint8)
+        nib[:, 0::2], nib[:, 1::2] = codes & 15, codes >> 4
+        mag = np.array(E2M1, np.float32)[nib & 7] * np.where(nib & 8, -1, 1).astype(np.float32)
+        want = mag * np.repeat(np.vectorize(ue4m3)(scales).astype(np.float32), 16, axis=1) * self.s2
+        np.testing.assert_array_equal(self.ggml_nvfp4_rows(got, dim, ple.nvfp4_scale), want)
+
+    def test_nvfp4_rounding_of_values(self):
+        dim = 128
+        x = np.random.default_rng(8).normal(0, 0.05, size=(16, dim)).astype(np.float32)
+        x[3] = 0.0   # an all-zero row stays zero
+        s2 = S.nvfp4_scale_of(float(np.abs(x).max()))
+        got = self.ggml_nvfp4_rows(S.nvfp4(x, s2, dim), dim, s2)
+        self.assertTrue(np.all(got[3] == 0))
+        # each value within half a step of E2M1's coarsest spacing (2) at its block's scale, about 1/6 of the block's amax
+        amax = np.repeat(np.abs(x).reshape(16, -1, 16).max(axis=2), 16, axis=1)
+        self.assertTrue(np.all(np.abs(got - x) <= amax / 6 * 1.02 + 1e-7))
+        self.assertLess(float(np.sqrt(np.mean((got - x) ** 2)) / np.sqrt(np.mean(x ** 2))), 0.12)
+
     def test_sign_bit_scale_is_refused(self):
         p = self.d / "model-00002-of-00002.safetensors"
         head, base = S.read_safetensors_header(p)

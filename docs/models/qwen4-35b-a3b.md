@@ -23,6 +23,12 @@ Other sources convert with `convert.py --checkpoint`: RadixArk's NVFP4 checkpoin
 and scales, and Qwen's FP8 checkpoint ([Qwen/Qwen4-35B-A3B-FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8), block FP8 experts)
 is dequantized and rounded to NVFP4 once.
 
+`--ple-q nvfp4` writes the n-gram table as NVFP4 (ggml blocks of 64, 72 bytes a row instead of Q8_0's 136: about half
+the table's size on the SSD and in RAM), its FP32 scale in `gguf_kv` `qwen4exp.ple.nvfp4_scale`. A checkpoint whose table
+is already NVFP4 (Model Optimizer's exports) keeps its codes and block scales byte for byte; a BF16 or FP8 table is rounded
+once, the table's largest value setting the FP32 scale. The engine decodes the rows on the CPU as it does the other
+formats, so a window reads the same few rows either way. `--ple-q iq4_nl` (the same size) now applies to every source too.
+
 ## Architecture
 
 40 layers (30 gated delta-net, 10 QSA sparse attention with an indexer), hidden size 2,048, 16 attention heads (2 KV heads of

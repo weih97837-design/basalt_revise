@@ -636,11 +636,62 @@ def fp8_e4m3_table() -> np.ndarray:
 
 # The IQ4_NL codebook: ggml's 16 fp4 values, one fp16 scale per 32 values, d = amax / 127.
 IQ4_NL_TABLE = np.array([-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113], np.float32)
-PLE_ROW_BLOCK_BYTES = {"iq4_nl": 18, "q8_0": 34}    # a row of `dim` values is dim / 32 of these (90 and 170 at 160)
-PLE_TYPES = {"iq4_nl": ("IQ4_NL", 20), "q8_0": ("Q8_0", 8)}
+# a row of `dim` values is dim / 32 of these (90 and 170 at 160); NVFP4's 36-byte blocks hold 64 values (dim % 64 == 0)
+PLE_ROW_BLOCK_BYTES = {"iq4_nl": 18, "q8_0": 34, "nvfp4": 18}
+PLE_TYPES = {"iq4_nl": ("IQ4_NL", 20), "q8_0": ("Q8_0", 8), "nvfp4": ("NVFP4", 40)}
 # how each PLE row format is reached from a checkpoint's FP8 codes, as the pack's conversion record states it
 PLE_FP8_METHOD = {"q8_0": "blocks of 32 (ggml reference rounding)",
-                  "iq4_nl": "blocks of 32 (nearest codebook entry, d = amax / 127)"}
+                  "iq4_nl": "blocks of 32 (nearest codebook entry, d = amax / 127)",
+                  "nvfp4": "ggml blocks of 64 (UE4M3 scale per 16 = nearest to amax / 6 / s2, nearest E2M1 code), "
+                           "s2 = the table's amax / 2688 in gguf_kv qwen4exp.ple.nvfp4_scale"}
+# the NVFP4 table's one FP32 scale (s2): what the engine multiplies every decoded value by
+PLE_NVFP4_SCALE_KEY = "qwen4exp.ple.nvfp4_scale"
+
+
+def ple_dim_check(quant: str, dim: int):
+    """Refuses a row width the format's blocks do not tile."""
+    if dim % (64 if quant == "nvfp4" else 32):
+        raise ConvertError(f"PLE rows of {dim} values are not whole {quant} blocks")
+
+
+_E2M1_MAG = np.array([0, .5, 1, 1.5, 2, 3, 4, 6], np.float32)
+_UE4M3_POS = _FP8_E4M3_TABLE[:127].astype(np.float64)   # codes 0x00..0x7E, ascending, finite
+
+
+def nvfp4_scale_of(amax: float) -> float:
+    """The table's FP32 scale s2: its largest block scale lands on UE4M3's 448 (6 x 448 = 2688)."""
+    return float(np.float32(amax / 2688.0)) if amax > 0 else 1.0
+
+
+def nvfp4_pack(nib: np.ndarray, sc: np.ndarray) -> bytes:
+    """Rows of E2M1 codes (one per value, `dim` a row) and UE4M3 bytes (one per 16) -> ggml block_nvfp4 rows: per 64
+    values the 4 scale bytes, then 32 code bytes where sub-block s's byte j holds value j low and value j + 8 high."""
+    rows, dim = nib.shape
+    q = nib.reshape(rows, dim // 64, 4, 2, 8)
+    codes = (q[:, :, :, 0, :] | (q[:, :, :, 1, :] << 4)).reshape(rows, dim // 64, 32)
+    out = np.empty((rows, dim // 64, 36), np.uint8)
+    out[:, :, :4] = sc.reshape(rows, dim // 64, 4)
+    out[:, :, 4:] = codes
+    return out.tobytes()
+
+
+def nvfp4(x: np.ndarray, s2: float, dim: int) -> bytes:
+    """Values (rows of `dim`) -> ggml NVFP4 rows against the table's FP32 scale `s2`: each 16 values' UE4M3 scale is
+    the code nearest amax / 6 / s2 (at most 448), each value the nearest E2M1 code of value / (scale x s2)."""
+    x = np.asarray(x, np.float32).reshape(-1, dim)
+    rows = x.shape[0]
+    b = x.reshape(rows, dim // 16, 16).astype(np.float64)
+    want = np.abs(b).max(axis=2) / 6.0 / s2
+    i = np.clip(np.searchsorted(_UE4M3_POS, want), 1, 126)
+    lo, hi = _UE4M3_POS[i - 1], _UE4M3_POS[i]
+    sc = np.where(want - lo <= hi - want, i - 1, i).astype(np.uint8)
+    sc = np.where(want >= _UE4M3_POS[126], 126, sc).astype(np.uint8)
+    step = (_UE4M3_POS[sc] * s2)[:, :, None]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = np.where(step > 0, np.abs(b) / step, 0.0)
+    mag = np.abs(r[..., None] - _E2M1_MAG[None, None, None, :]).argmin(axis=3).astype(np.uint8)
+    nib = (mag | np.where((b < 0) & (mag > 0), 8, 0).astype(np.uint8)).reshape(rows, dim)
+    return nvfp4_pack(nib, sc.reshape(rows, dim // 16))
 
 
 def iq4_nl(x: np.ndarray, chunk: int = 8192) -> bytes:
@@ -677,8 +728,13 @@ def fp8_rows_to_q8_0(raw: np.ndarray, scale: float) -> bytes:
 
 
 def _ple_job(args):
-    path, off, rows, scale, quant, dim = args
+    path, off, rows, scale, quant, dim, s2 = args
     raw = np.fromfile(path, dtype=np.uint8, count=rows * dim, offset=off)
+    if quant == "nvfp4":
+        x = _FP8_E4M3_TABLE[raw] * np.float32(scale)
+        if not np.isfinite(x).all():
+            raise ConvertError("the FP8 table holds a non-finite value")
+        return nvfp4(x, s2, dim)
     return fp8_rows_to_iq4_nl(raw, scale) if quant == "iq4_nl" else fp8_rows_to_q8_0(raw, scale)
 
 
@@ -725,9 +781,8 @@ class PleFp8:
 
     def __init__(self, paths, chunk_rows: int = 65536, quant: str = "q8_0", dim: int = PLE_DIM):
         if quant not in PLE_ROW_BLOCK_BYTES:
-            raise ConvertError(f"{quant}: the PLE is iq4_nl or q8_0")
-        if dim % 32:
-            raise ConvertError(f"PLE rows of {dim} values are not whole blocks of 32")
+            raise ConvertError(f"{quant}: the PLE is iq4_nl, q8_0 or nvfp4")
+        ple_dim_check(quant, dim)
         self.dim = dim
         if isinstance(paths, (str, pathlib.Path)):
             paths = [paths]
@@ -777,16 +832,28 @@ class PleFp8:
         self.row_bytes = dim // 32 * PLE_ROW_BLOCK_BYTES[quant]
         self.type_name, self.type_id = PLE_TYPES[quant]
         self.nbytes = self.rows * self.row_bytes
+        self.nvfp4_scale = None
+        if quant == "nvfp4":   # the largest code over the whole table sets s2: one pass over the codes first
+            mag = np.nan_to_num(np.abs(_FP8_E4M3_TABLE), nan=0.0)
+            top = 0.0
+            for path, off, rows in self.shards:
+                for r in range(0, rows, self.chunk_rows):
+                    n = min(self.chunk_rows, rows - r)
+                    raw = np.fromfile(path, dtype=np.uint8, count=n * dim, offset=off + r * dim)
+                    top = max(top, float(mag[raw].max()) if raw.size else 0.0)
+            self.nvfp4_scale = nvfp4_scale_of(top * abs(scale))
         self.conversion = {"src_type": "F8_E4M3", "dst_type": self.type_name, "scale_dtype": self.scale_dtype,
                            "method": f"fp8 code x per-tensor {self.scale_dtype} scale, {self.type_name} "
                                      f"{PLE_FP8_METHOD[quant]}",
                            "scale": self.scale}
+        if self.nvfp4_scale is not None:
+            self.conversion["nvfp4_scale"] = self.nvfp4_scale
 
     def jobs(self):
         for path, off, rows in self.shards:
             for r in range(0, rows, self.chunk_rows):
                 n = min(self.chunk_rows, rows - r)
-                yield (str(path), off + r * self.dim, n, self.scale, self.quant, self.dim)
+                yield (str(path), off + r * self.dim, n, self.scale, self.quant, self.dim, self.nvfp4_scale)
 
     def chunks(self, pool, depth: int = 16):
         """The rows in order, made on `pool` with at most `depth` chunks in flight."""
