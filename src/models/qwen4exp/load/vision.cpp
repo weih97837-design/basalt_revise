@@ -89,6 +89,9 @@ int vision(Context& context) {
                                      "--ple-io ram (it then needs RAM for the table) or the model on an SSD is "
                                      "recommended", o.model.c_str(), dev.c_str());
         }
+        basalt::log::info("basalt generate", "PLE table: %llu rows of %s, %d values a row, %s",
+                          (unsigned long long) ple_table.rows(), ple_table.format(), ple_table.head_dim(),
+                          pio.mode == basalt::kernels::PleIo::Direct ? "read from the SSD" : "in RAM");
         if (pio.lock)
             basalt::log::info("basalt generate", "PLE table %s (--ple-io ram) in %.1f s",
                          ple_table.locked() ? "locked in RAM" : "loaded (not locked)",
