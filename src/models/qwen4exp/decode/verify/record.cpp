@@ -33,13 +33,27 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 
 bool Verifier::WindowRecorder::run() {
     using namespace basalt::kernels;
-    if (!inputs()) return false;
+    // A capture that one launch or call invalidated fails every later one with "a previous error during capture", so
+    // the error names the first step after which the capture was found invalidated: that step holds the call.
+    auto intact = [&](const char* step, int64_t l) {
+        cudaStreamCaptureStatus st = cudaStreamCaptureStatusNone;
+        if (cudaStreamIsCapturing(cs, &st) != cudaSuccess || st != cudaStreamCaptureStatusInvalidated) return true;
+        const std::string was = err;
+        err = std::string("the capture was invalidated in ") + step + (l >= 0 ? " of layer " + std::to_string(l) : "");
+        if (!was.empty()) err += " (" + was + ")";
+        return false;
+    };
+    if (!inputs()) return intact("the inputs", -1) && false;
+    if (!intact("the inputs", -1)) return false;
     fuse_head_gr = (v_.le_ == g.n_layers) && (v_.head_ != nullptr && v_.head_->loaded()) &&
                               !cvec().covers(g.n_layers - 1);
-    if (!pre(v_.lb_)) return false;
+    if (!pre(v_.lb_)) return intact("the mixer and router", v_.lb_) && false;
+    if (!intact("the mixer and router", v_.lb_)) return false;
     for (int64_t l = v_.lb_; l < v_.le_; ++l) {
-        if (!post(l)) return false;
-        if (l + 1 < v_.le_ && !pre(l + 1)) return false;
+        if (!post(l)) return intact("the experts and combine", l) && false;
+        if (!intact("the experts and combine", l)) return false;
+        if (l + 1 < v_.le_ && !pre(l + 1)) return intact("the mixer and router", l + 1) && false;
+        if (l + 1 < v_.le_ && !intact("the mixer and router", l + 1)) return false;
     }
     if (lz_open) cudaStreamWaitEvent(cs, v_.lz_join_, 0);
     if (v_.le_ < g.n_layers) {   // a layer split's earlier stage: hand the residual on, no head
@@ -50,7 +64,8 @@ bool Verifier::WindowRecorder::run() {
         if (!v_.batch_rec_ && v_.next_ != nullptr && v_.next_->m_flag_ != nullptr) signal_flag(v_.next_->m_flag_ + 12, 1, cs);
         return true;
     }
-    return head();
+    if (!head()) return intact("the head", -1) && false;
+    return intact("the head", -1);
 }
 
 }  // namespace basalt::core
