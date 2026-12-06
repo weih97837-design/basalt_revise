@@ -158,15 +158,32 @@ Result QfnSession::draft_batch(basalt::model::ModelSession* const* peers, const 
     const int nfull = std::min(count, MR - count);
     if (rt.df_on) {   // the block drafter: each slot's kept rows join its context, then a block from its anchor
         const cudaStream_t st = rt.ver.stream();
-        for (int ci = 0; ci < count; ++ci) {
-            QfnSession& s = *ss[ord[ci]];
-            s.n_dr_ = 0;
-            if (ci < nfull) {
-                if (!rt.dflash2.draft(s.b_, anchors != nullptr ? anchors[ord[ci]] : rt.win_out[s.r0_ + s.kept_ - 1], pos[ord[ci]], st, err)) return {Status::Error, err};
-                s.n_dr_ = rt.dflash2.take(st, s.dr_, s.dp_, MR);
+        // the drafting slots' blocks in passes of up to draft_slots() (one pass of the drafter's weights and the head for
+        // all of them, one sync a pass) instead of a pass and a sync a slot
+        const int per = rt.dflash2.draft_slots();
+        for (int c0 = 0; c0 < count; c0 += per) {
+            int sb[basalt::core::Dflash2Drafter::kDraftSlots], idx[basalt::core::Dflash2Drafter::kDraftSlots], nd = 0;
+            int32_t an[basalt::core::Dflash2Drafter::kDraftSlots];
+            int64_t ps[basalt::core::Dflash2Drafter::kDraftSlots];
+            for (int ci = c0; ci < std::min(count, c0 + per); ++ci) {
+                QfnSession& s = *ss[ord[ci]];
+                s.n_dr_ = 0;
+                if (ci < nfull) {
+                    sb[nd] = s.b_;
+                    an[nd] = anchors != nullptr ? anchors[ord[ci]] : rt.win_out[s.r0_ + s.kept_ - 1];
+                    ps[nd] = pos[ord[ci]];
+                    idx[nd++] = ord[ci];
+                } else {
+                    ++s.since_draft_;
+                }
+            }
+            if (nd == 0) continue;
+            if (!rt.dflash2.draft_many(sb, an, ps, nd, st, err)) return {Status::Error, err};
+            if (cudaStreamSynchronize(st) != cudaSuccess) return {Status::Error, "qwen4exp: the slots' drafts failed on the device"};
+            for (int k = 0; k < nd; ++k) {
+                QfnSession& s = *ss[idx[k]];
+                s.n_dr_ = rt.dflash2.take_at(k, s.dr_, s.dp_, MR);
                 s.since_draft_ = 0;
-            } else {
-                ++s.since_draft_;
             }
         }
         rt.bt_draft += std::chrono::duration<double, std::milli>(Clock::now() - d0).count();

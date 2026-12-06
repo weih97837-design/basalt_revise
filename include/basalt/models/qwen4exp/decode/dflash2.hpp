@@ -93,6 +93,18 @@ public:
     bool draft(int sess, int32_t anchor, int64_t pos, cudaStream_t s, std::string& err);
     /// The last draft's tokens and chances (block - 1 of them, at most max_n); syncs `s`.
     int take(cudaStream_t s, int32_t* ids, float* conf, int max_n);
+    /// Sessions a draft_many pass holds at most.
+    static constexpr int kDraftSlots = 8;
+    /// The most sessions one draft_many pass takes: kDraftSlots with the head's 2-bit screen, else 1 (the unscreened head's
+    /// logits are sized for one block).
+    int draft_slots() const { return screen_ != nullptr ? kDraftSlots : 1; }
+    /// `draft` for `count` (<= draft_slots()) sessions in one pass: their blocks are the rows of each launch (each block a
+    /// segment of the convolutions and the attention, on its own session's rings), the projections and the head read once
+    /// for all.  A block's drafts are what its session's `draft` gives up to the products' rounding at a wider window
+    /// (the target verifies every draft).  Read them with take_at once `s` has run.
+    bool draft_many(const int* sess, const int32_t* anchors, const int64_t* pos, int count, cudaStream_t s, std::string& err);
+    /// Block i of the last draft_many: its tokens and chances (block - 1, at most max_n).  Call after syncing `s`.
+    int take_at(int i, int32_t* ids, float* conf, int max_n) const;
 
     double ms_draft = 0;
     int64_t rounds = 0;
@@ -151,7 +163,7 @@ private:
     int32_t *tok_ = nullptr, *pos3_ = nullptr, *picks_ = nullptr, *ids_ = nullptr;
     int64_t sel_rows_ = 0;
     float* conf_ = nullptr;
-    int32_t *h_meta_ = nullptr, *h_ids_ = nullptr;   // pinned
+    int32_t *h_meta_ = nullptr, *h_ids_ = nullptr;   // pinned (h_meta_: draft's anchor and positions; draft_many's tokens, then positions)
     float* h_conf_ = nullptr;
     int64_t att_cells_ = 0;
 };
