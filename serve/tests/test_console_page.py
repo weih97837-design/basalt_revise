@@ -434,6 +434,8 @@ const els = new Map();
 const getEl = sel => { if (!els.has(sel)) els.set(sel, makeEl()); return els.get(sel); };
 const enc = new TextEncoder();
 const streams = [], logPaths = [], timers = [];
+// the reconnects a dropped stream schedules (2 s); the 25 s stall watchdogs are not retries
+const retries = () => timers.filter(t => t.ms === 2000).length;
 function makeStream() {
   const q = []; let waiter = null, closed = false;
   const push = s => {
@@ -482,7 +484,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8") + "\n" + fs.readFile
     streams[0].push('event: logs\\ndata: {"lines":[],"next":0,"instance_id":"s1","reset":false,"dropped":false}\\n\\n');
     await flush();
     out.emptyInitial = {
-      status: $("#log-status").textContent, retries: timers.length, lastLog, logInstance,
+      status: $("#log-status").textContent, retries: retries(), lastLog, logInstance,
       placeholder: $("#log").children.map(c => c.textContent),
     };
     streams[0].push('event: logs\\ndata: ' + JSON.stringify({
@@ -495,7 +497,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8") + "\n" + fs.readFile
     }) + '\\n\\n');
     await flush();
     out.afterLines = {
-      status: $("#log-status").textContent, retries: timers.length, logCount, warnCount,
+      status: $("#log-status").textContent, retries: retries(), logCount, warnCount,
       classes: $("#log").children.map(c => c.className),
       tickerLvl: $("#ticker").dataset.lvl,
       tickerHasBoom: $("#ticker-t").textContent.includes("boom"),
@@ -503,20 +505,20 @@ vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8") + "\n" + fs.readFile
     // Simulate disconnect + scheduled reconnect receiving an empty frame (no new lines)
     streams[0].close();
     await flush();
-    out.afterClose = { status: $("#log-status").textContent, retries: timers.length };
-    timers[timers.length - 1].fn();
+    out.afterClose = { status: $("#log-status").textContent, retries: retries() };
+    timers.filter(t => t.ms === 2000).at(-1).fn();
     await flush();
     streams[1].push('event: logs\\ndata: {"lines":[],"next":3,"instance_id":"s1","reset":false,"dropped":false}\\n\\n');
     await flush();
     out.afterEmptyReconnect = {
-      path: logPaths[1], status: $("#log-status").textContent, retries: timers.length,
+      path: logPaths[1], status: $("#log-status").textContent, retries: retries(),
       logCount, warnCount, tickerLvl: $("#ticker").dataset.lvl, lineCount: $("#log").children.length,
     };
     // Server restart with empty buffer
     streams[1].push('event: logs\\ndata: {"lines":[],"next":0,"instance_id":"s2","reset":true,"dropped":false}\\n\\n');
     await flush();
     out.afterEmptyReset = {
-      status: $("#log-status").textContent, retries: timers.length, logCount, warnCount,
+      status: $("#log-status").textContent, retries: retries(), logCount, warnCount,
       lastLog, logInstance, tickerText: $("#ticker-t").textContent, tickerLvl: $("#ticker").dataset.lvl,
       placeholder: $("#log").children.map(c => c.textContent),
     };
