@@ -154,7 +154,7 @@ void exl3_ring_dequant_row(const uint8_t* row, int k, const float* bias160, floa
 }
 
 // ---------------------------------------------------------------------------------------------------
-enum class PleFormat { IQ4_NL, Q5_0, Q5_1, Q8_0, BF16, EXL3 };
+enum class PleFormat { IQ4_NL, Q5_0, Q5_1, Q8_0, BF16, EXL3, NVFP4 };
 
 struct PleTable::Impl {
     GgufFile* file = nullptr;
@@ -186,6 +186,8 @@ struct PleTable::Impl {
     int exl3_k = 0;
     PleConsts consts{};
     std::vector<float> head_bias;
+    // NVFP4 rows: each UE4M3 byte's value x the table's FP32 scale, halved for the doubled E2M1 values
+    float nv_scale[256] = {};
     const float* bias_of(uint32_t row) const {
         int h = PLE_N_HEADS - 1;
         while (h > 0 && row < consts.offset[h]) --h;
@@ -206,6 +208,20 @@ struct PleTable::Impl {
             break;
         case PleFormat::Q8_0:
             for (int b = 0; b < hd / 32; ++b) basalt::dequantize_q8_0(row + (size_t) b * 34, out160 + b * 32);
+            break;
+        case PleFormat::NVFP4:   // ggml blocks of 64: 4 UE4M3 scales, then sub-block s's byte j = value j | value j + 8
+            for (int b = 0; b < hd / 64; ++b) {
+                const uint8_t* blk = row + (size_t) b * 36;
+                float* o = out160 + b * 64;
+                for (int sb = 0; sb < 4; ++sb) {
+                    const float sc = nv_scale[blk[sb]];
+                    const uint8_t* q = blk + 4 + 8 * sb;
+                    for (int j = 0; j < 8; ++j) {
+                        o[16 * sb + j] = (float) basalt::kvalues_fp4[q[j] & 0x0F] * sc;
+                        o[16 * sb + j + 8] = (float) basalt::kvalues_fp4[q[j] >> 4] * sc;
+                    }
+                }
+            }
             break;
         case PleFormat::BF16:
             for (int j = 0; j < hd; ++j) {
@@ -259,6 +275,18 @@ bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoO
     else if (std::strcmp(t->type_name(), "Q5_1") == 0) impl_->fmt = PleFormat::Q5_1;
     else if (std::strcmp(t->type_name(), "Q8_0") == 0) impl_->fmt = PleFormat::Q8_0;
     else if (std::strcmp(t->type_name(), "BF16") == 0) impl_->fmt = PleFormat::BF16;
+    else if (t->type == 40) {   // GGML_TYPE_NVFP4: blocks of 64 and the table's FP32 scale in the metadata
+        const MetaValue* sv = impl_->file->get("qwen4exp.ple.nvfp4_scale");
+        const double s2 = sv != nullptr && sv->is_num() ? sv->num() : 0.0;
+        if (hd % 64 != 0 || !std::isfinite(s2) || s2 <= 0.0) {
+            err = "an NVFP4 per_layer_token_embd.weight needs rows of whole 64-value blocks and a positive "
+                  "qwen4exp.ple.nvfp4_scale in the metadata";
+            close();
+            return false;
+        }
+        impl_->fmt = PleFormat::NVFP4;
+        for (int x = 0; x < 256; ++x) impl_->nv_scale[x] = basalt::ue4m3_to_fp32_half((uint8_t) x) * (float) s2;
+    }
     else if (t->type > (uint32_t) PLE_EXL3_TYPE_BASE && t->type <= (uint32_t) PLE_EXL3_TYPE_BASE + 8) {
         // each head's bias is its own small tensor beside the table
         const TensorInfo* b = impl_->file->find("per_layer_token_embd.head_bias");
@@ -285,11 +313,12 @@ bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoO
             impl_->head_bias[i] = f32_from_f16(v);
         }
     } else {
-        err = std::string("per_layer_token_embd.weight is ") + t->type_name() + ", not IQ4_NL, Q5_0, Q5_1, Q8_0, BF16 or EXL3R_<K>";
+        err = std::string("per_layer_token_embd.weight is ") + t->type_name() + ", not IQ4_NL, Q5_0, Q5_1, Q8_0, BF16, NVFP4 or EXL3R_<K>";
         close();
         return false;
     }
     impl_->rb = impl_->fmt == PleFormat::EXL3 ? (uint32_t) ple_exl3_row_bytes(impl_->exl3_k, hd)
+              : impl_->fmt == PleFormat::NVFP4 ? (uint32_t) (hd / 64) * 36
               : impl_->fmt == PleFormat::Q8_0 ? (uint32_t) (hd / 32) * 34
               : impl_->fmt == PleFormat::Q5_0 ? (uint32_t) (hd / 32) * 22
               : impl_->fmt == PleFormat::Q5_1 ? (uint32_t) (hd / 32) * 24
@@ -415,6 +444,7 @@ bool PleTable::is_open() const { return impl_->data != nullptr || impl_->reader.
 bool PleTable::locked() const { return impl_->locked; }
 const char* PleTable::format() const {
     return impl_->fmt == PleFormat::EXL3 ? ggml_type_name((uint32_t) (PLE_EXL3_TYPE_BASE + impl_->exl3_k))
+         : impl_->fmt == PleFormat::NVFP4 ? "NVFP4"
          : impl_->fmt == PleFormat::Q8_0 ? "Q8_0" : impl_->fmt == PleFormat::Q5_0 ? "Q5_0"
            : impl_->fmt == PleFormat::Q5_1 ? "Q5_1"
            : impl_->fmt == PleFormat::BF16 ? "BF16" : "IQ4_NL";
