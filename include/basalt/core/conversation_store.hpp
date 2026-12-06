@@ -107,7 +107,7 @@ private:
     void gc_locked(int64_t min_age);         ///< removes unused block and state files at least `min_age` s old
 
     std::string dir_;
-    mutable std::atomic<bool> full_said_{false};   ///< fits() said the volume is full, once until it has room again
+    mutable std::atomic<bool> full_said_{false};   ///< fits() or the writer said the volume is full, once until it has room again
     uint64_t identity_ = 0, budget_ = 0;
     bool open_ = false;
     mutable std::mutex mu_;
