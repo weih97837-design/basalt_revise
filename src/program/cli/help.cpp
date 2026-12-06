@@ -123,6 +123,7 @@ void usage() {
                  "                       of the batched prompt path (default 64, 0 = off)\n"
                  "  --prefill-between N  --serve: while other slots decode, read a prompt in chunks of N tokens\n"
                  "                       with their windows between (default 2048, a multiple of 256; 0 = off)\n"
+                 "  --prefill-between-share F  --serve: the windows between those chunks run for F of a chunk's time (default 0.5)\n"
                  "  --suffix-draft N     prompt lookup: draft from an earlier repeat of the last N+ tokens of context\n"
                  "                       when it pays (default 3; 0 = MTP only)\n"
                  "  --spec N             speculative decoding: verify windows of at most N tokens (the last accepted\n"

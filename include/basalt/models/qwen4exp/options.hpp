@@ -122,6 +122,9 @@ struct Options : CommonOptions {
     /// windows run. A multiple of 256 (the prompt path's grid); 0 = off: the read owns the card and the slots wait for
     /// the whole prompt. One card only (a layer split or a peer prompt split reads a whole part as a pipeline).
     int64_t prefill_between = 2048;
+    /// --serve: the other slots' windows between two such chunks run for this share of a chunk's time (0.5: half, so
+    /// about a third of the card; 1: as long as the chunk).
+    double prefill_between_share = 0.5;
     /// The MTP's own window cap (0 = --spec): with --spec 6 --mtp-max-t 4 the long windows come from suffix matches.
     int mtp_max_t = 0;
     /// A control vector on the residual stream (basalt/kernels/cvec.hpp), with llama.cpp's flags: the
