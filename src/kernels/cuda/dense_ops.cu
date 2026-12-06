@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include "basalt/log.hpp"
 
 namespace basalt::kernels {
@@ -1042,7 +1043,7 @@ namespace {
 // Scaled: ggml's rope_yarn on the frequency instead of the angle (the angle is the position times it): the
 // interpolated frequency freq_scale theta^(-2i/rot), blended toward the trained one by the ramp at pair i times
 // ext_factor; cos and sin times mscale.
-RopeSpec rope_tables(const RopeSpec& rope) {
+RopeSpec rope_tables_compute(const RopeSpec& rope) {
     RopeSpec r = rope;
     const RopeScaling& sc = rope.scaling;
     if (sc.type == RopeScalingType::None) {
@@ -1059,6 +1060,28 @@ RopeSpec rope_tables(const RopeSpec& rope) {
     }
     r.mscale = (float) sc.mscale();
     return r;
+}
+
+// The tables for the last few specs a thread asked for, by their bytes: a window's layers and slots ask for the same
+// one again and again, and the pow loop above would run on the host before every launch.  Equal bytes give equal
+// tables, so a hit is exact.
+RopeSpec rope_tables(const RopeSpec& rope) {
+    static_assert(std::is_trivially_copyable_v<RopeSpec>, "rope_tables keys its cache on RopeSpec's bytes");
+    struct Entry {
+        alignas(RopeSpec) unsigned char key[sizeof(RopeSpec)];
+        RopeSpec out;
+    };
+    constexpr int kEntries = 4;
+    thread_local Entry cache[kEntries];
+    thread_local int used = 0, next = 0;
+    for (int i = 0; i < used; ++i)
+        if (std::memcmp(cache[i].key, &rope, sizeof(RopeSpec)) == 0) return cache[i].out;
+    Entry& e = cache[next];
+    std::memcpy(e.key, &rope, sizeof(RopeSpec));
+    e.out = rope_tables_compute(rope);
+    next = (next + 1) % kEntries;
+    if (used < kEntries) ++used;
+    return e.out;
 }
 }  // namespace
 
