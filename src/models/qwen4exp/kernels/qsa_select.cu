@@ -30,8 +30,8 @@ __device__ __forceinline__ uint32_t order_key(float s) {
     return (b & 0x80000000u) ? ~b : (b | 0x80000000u);
 }
 
-__global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_kernel(const float* __restrict__ pooled, int64_t ps,
-                                                                        const float* __restrict__ dead,
+__global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_kernel(const IdxKey* __restrict__ pooled, int64_t ps,
+                                                                        const IdxKey* __restrict__ dead,
                                                                         const float* __restrict__ q_idx,
                                                                         const int32_t* __restrict__ steps,
                                                                         int64_t max_blocks, float* __restrict__ out) {
@@ -41,8 +41,8 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_kernel(const fl
     const int64_t b = (int64_t) blockIdx.x * SCORE_WARPS + (threadIdx.x >> 5);
     if (b > n_bid || b >= max_blocks) return;
     const int lane = threadIdx.x & 31;
-    const float* key = (b == n_bid) ? dead : pooled + b * ps;
-    const float4 k4 = *reinterpret_cast<const float4*>(key + lane * 4);
+    const IdxKey* key = (b == n_bid) ? dead : pooled + b * ps;
+    const float4 k4 = key_load4(key + lane * 4);
     const float* q = q_idx + qi * IDX_HEADS * IDX_DIM + lane * 4;
     float score = 0.0f;
 #pragma unroll
@@ -181,7 +181,7 @@ __device__ __forceinline__ void mma_tf32(float* c, const uint32_t* a, const uint
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b[0]), "r"(b[1]));
 }
 
-__global__ void __launch_bounds__(128) block_scores_tc_kernel(const float* __restrict__ pooled, int64_t ps,
+__global__ void __launch_bounds__(128) block_scores_tc_kernel(const IdxKey* __restrict__ pooled, int64_t ps,
                                                               const float* __restrict__ q_idx,
                                                               const int32_t* __restrict__ steps, int64_t nq,
                                                               int64_t max_blocks, int64_t reach,
@@ -213,7 +213,7 @@ __global__ void __launch_bounds__(128) block_scores_tc_kernel(const float* __res
         for (int i = t; i < TC_NB * IDX_DIM / 4; i += 128) {
             const int r = i / (IDX_DIM / 4), c = i % (IDX_DIM / 4);
             float4 v = make_float4(0.f, 0.f, 0.f, 0.f);
-            if (b0 + r < hi_nbid) v = reinterpret_cast<const float4*>(pooled + (b0 + r) * ps)[c];
+            if (b0 + r < hi_nbid) v = key_load4(pooled + (b0 + r) * ps + c * 4);
             *reinterpret_cast<float4*>(sK + r * TC_KS + c * 4) = v;
         }
         __syncthreads();
@@ -271,7 +271,7 @@ __global__ void __launch_bounds__(128) block_scores_tc_kernel(const float* __res
 
 
 // the tail block n_bid of each query: exactly block_scores_kernel's arithmetic for that block
-__global__ void __launch_bounds__(32) block_scores_tail_kernel(const float* __restrict__ dead,
+__global__ void __launch_bounds__(32) block_scores_tail_kernel(const IdxKey* __restrict__ dead,
                                                                const float* __restrict__ q_idx,
                                                                const int32_t* __restrict__ steps,
                                                                int64_t max_blocks, float* __restrict__ out) {
@@ -280,7 +280,7 @@ __global__ void __launch_bounds__(32) block_scores_tail_kernel(const float* __re
     const int64_t n_kv = st[kStepNKv], n_bid = st[kStepNBid];
     if (n_bid >= max_blocks) return;
     const int lane = threadIdx.x & 31;
-    const float4 k4 = *reinterpret_cast<const float4*>(dead + lane * 4);
+    const float4 k4 = key_load4(dead + lane * 4);
     const float* q = q_idx + qi * IDX_HEADS * IDX_DIM + lane * 4;
     float score = 0.0f;
 #pragma unroll
@@ -319,7 +319,7 @@ __device__ __forceinline__ void mma_bf16(float* c, const uint32_t* a, uint32_t b
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
 
-__global__ void __launch_bounds__(256, 2) block_scores_bf16_kernel(const float* __restrict__ pooled, int64_t ps,
+__global__ void __launch_bounds__(256, 2) block_scores_bf16_kernel(const IdxKey* __restrict__ pooled, int64_t ps,
                                                                 const float* __restrict__ q_idx,
                                                                 const int32_t* __restrict__ steps, int64_t nq,
                                                                 int64_t max_blocks, int64_t reach,
@@ -364,7 +364,7 @@ __global__ void __launch_bounds__(256, 2) block_scores_bf16_kernel(const float* 
 #pragma unroll
         for (int i = 0; i < PF; ++i) {
             const int e = i * 256 + t, row = e / (IDX_DIM / 4), c = (e % (IDX_DIM / 4)) * 4;
-            pf[i] = b0 + row < hi ? __ldg(reinterpret_cast<const float4*>(pooled + (b0 + row) * ps + c))
+            pf[i] = b0 + row < hi ? key_ldg4(pooled + (b0 + row) * ps + c)
                                   : make_float4(0.f, 0.f, 0.f, 0.f);
         }
     };
@@ -693,9 +693,9 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_seg_kernel(QsaS
                                                                             int skip_identity) {
     __shared__ __align__(16) float qs[MQS * IDX_HEADS * IDX_DIM];
     __shared__ int64_t s_nkv[MQS], s_nbid[MQS];
-    __shared__ const float* s_pooled[MQS];
+    __shared__ const IdxKey* s_pooled[MQS];
     __shared__ int s_ps[MQS];
-    __shared__ const float* s_dead[MQS];
+    __shared__ const IdxKey* s_dead[MQS];
     pdl_launch_dependents();
     pdl_wait();
     {   // this CTA row's queries: rows [y MQS, y MQS + MQS) of the call (a launch of gridDim.y rows scores gridDim.y MQS)
@@ -732,7 +732,7 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_seg_kernel(QsaS
         for (int qi = 0; qi < nq; ++qi) {
             const int64_t n_bid = s_nbid[qi];
             if (b > n_bid) continue;
-            const float4 k4 = *reinterpret_cast<const float4*>((b == n_bid ? s_dead[qi] : s_pooled[qi] + b * s_ps[qi]) + lane * 4);
+            const float4 k4 = key_load4((b == n_bid ? s_dead[qi] : s_pooled[qi] + b * s_ps[qi]) + lane * 4);
             const float* q = qs + qi * IDX_HEADS * IDX_DIM + lane * 4;
             float score = 0.0f;
 #pragma unroll
@@ -775,8 +775,8 @@ __device__ __forceinline__ float heads_score(float a0, float a1, float a2, float
 // query) the sums are block_scores_kernel's bit for bit. NQ is the register capacity: CTA row y takes the call's queries
 // [y NQ, y NQ + NQ), so a launch of gridDim.y rows scores up to gridDim.y NQ queries.
 template <int NQ>
-__global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_rg_kernel(const float* __restrict__ pooled, int64_t ps,
-                                                                           const float* __restrict__ dead,
+__global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_rg_kernel(const IdxKey* __restrict__ pooled, int64_t ps,
+                                                                           const IdxKey* __restrict__ dead,
                                                                            const float* __restrict__ q_idx,
                                                                            const int32_t* __restrict__ steps, int nq,
                                                                            int64_t max_blocks, float* __restrict__ out,
@@ -806,7 +806,7 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_rg_kernel(const
     int64_t b = (int64_t) blockIdx.x * SCORE_WARPS + (threadIdx.x >> 5);
     const int64_t lim = top < max_blocks - 1 ? top : max_blocks - 1;
     if (b > lim) return;
-    float4 kp = *reinterpret_cast<const float4*>(pooled + b * ps + lane * 4);
+    float4 kp = key_load4(pooled + b * ps + lane * 4);
     int64_t nbid[NQ], nkv[NQ];
     float4 qr[NQ][IDX_HEADS];
 #pragma unroll
@@ -818,10 +818,10 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_rg_kernel(const
         for (int h = 0; h < IDX_HEADS; ++h)
             qr[qi][h] = *reinterpret_cast<const float4*>(q_idx + (qc * IDX_HEADS + h) * IDX_DIM + lane * 4);
     }
-    const float4 kd = *reinterpret_cast<const float4*>(dead + lane * 4);
+    const float4 kd = key_load4(dead + lane * 4);
     for (; b <= lim; b += wstride) {
         const float4 cur = kp;
-        if (b + wstride <= lim) kp = *reinterpret_cast<const float4*>(pooled + (b + wstride) * ps + lane * 4);
+        if (b + wstride <= lim) kp = key_load4(pooled + (b + wstride) * ps + lane * 4);
 #pragma unroll
         for (int qi = 0; qi < NQ; ++qi) {
             if (b > nbid[qi]) continue;
@@ -1135,7 +1135,7 @@ __global__ void __launch_bounds__(CL_T) block_topk_cluster_kernel(const float* _
 }
 }  // namespace
 
-void qsa_block_scores(const float* pooled, int64_t pooled_stride, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
+void qsa_block_scores(const IdxKey* pooled, int64_t pooled_stride, const IdxKey* dead, const float* q_idx, const int32_t* steps, int64_t nq,
                       int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks,
                       bool skip_identity) {
     if (nq <= 0) return;
@@ -1234,7 +1234,7 @@ bool tc_device_ok() {
 }
 }  // namespace
 
-bool qsa_block_scores_tc(const float* pooled, int64_t pooled_stride, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
+bool qsa_block_scores_tc(const IdxKey* pooled, int64_t pooled_stride, const IdxKey* dead, const float* q_idx, const int32_t* steps, int64_t nq,
                          int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks) {
     if (nq <= 0) return true;
     if (s.idx_dim != IDX_DIM || s.idx_n_head != IDX_HEADS || s.idx_block != R || nq > 65535 * TC_QT) return false;
@@ -1267,7 +1267,7 @@ bool qsa_block_scores_bf16_ready(const QsaShapes& s) {
     return true;
 }
 
-bool qsa_block_scores_bf16(const float* pooled, int64_t pooled_stride, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
+bool qsa_block_scores_bf16(const IdxKey* pooled, int64_t pooled_stride, const IdxKey* dead, const float* q_idx, const int32_t* steps, int64_t nq,
                            int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks) {
     if (nq <= 0) return true;
     if (s.idx_dim != IDX_DIM || s.idx_n_head != IDX_HEADS || s.idx_block != R || nq > 65535 * BF_QT) return false;
@@ -1457,12 +1457,12 @@ __device__ __forceinline__ bool tp_interval(float s, float2 kn, float P, float Q
 // The key norms (upper bounds): per pooled block |tf32(k)| and |tf32(k - tf32(k))|, the split block_scores_tc_kernel
 // makes, in double with every operation rounded up; a non-finite norm becomes +inf (its blocks are never bounded).
 // One warp per block, eight blocks per CTA `cta`.
-__device__ __forceinline__ void tp_keys_stage(int64_t cta, const float* __restrict__ pooled, int64_t ps, int64_t n_blocks,
+__device__ __forceinline__ void tp_keys_stage(int64_t cta, const IdxKey* __restrict__ pooled, int64_t ps, int64_t n_blocks,
                                               float2* __restrict__ kn) {
     const int64_t b = cta * 8 + (threadIdx.x >> 5);
     if (b >= n_blocks) return;
     const int lane = threadIdx.x & 31;
-    const float4 v = reinterpret_cast<const float4*>(pooled + b * ps)[lane];
+    const float4 v = key_load4(pooled + b * ps + lane * 4);
     const float x[4] = {v.x, v.y, v.z, v.w};
     double sh = 0.0, sl = 0.0;
 #pragma unroll
@@ -1484,7 +1484,7 @@ __device__ __forceinline__ void tp_keys_stage(int64_t cta, const float* __restri
         kn[b] = make_float2(kh, kl);
     }
 }
-__global__ void __launch_bounds__(256) tp_keys_kernel(const float* __restrict__ pooled, int64_t ps, int64_t n_blocks,
+__global__ void __launch_bounds__(256) tp_keys_kernel(const IdxKey* __restrict__ pooled, int64_t ps, int64_t n_blocks,
                                                       float2* __restrict__ kn) {
     tp_keys_stage(blockIdx.x, pooled, ps, n_blocks, kn);
 }
@@ -1493,7 +1493,7 @@ __global__ void __launch_bounds__(256) tp_keys_kernel(const float* __restrict__ 
 // Warp h is head h and keeps its 16 steps of A fragments in registers; a CTA is one 16-query tile `qt` (the CTAs that
 // run together read the same keys) and TP1_ITER tiles of 32 blocks from range `br`.  Blocks < n_bid only; the tail
 // block is block_scores_tail_kernel's.  Also clears the tile flags the band kernel sets.
-__device__ __forceinline__ void tp_score1_stage(int64_t qt, int64_t br, const float* __restrict__ pooled, int64_t ps,
+__device__ __forceinline__ void tp_score1_stage(int64_t qt, int64_t br, const IdxKey* __restrict__ pooled, int64_t ps,
                                                 const float* __restrict__ q_idx, const int32_t* __restrict__ steps,
                                                 int64_t nq, int64_t max_blocks, int64_t reach, float* __restrict__ out,
                                                 int* __restrict__ tiles) {
@@ -1527,7 +1527,7 @@ __device__ __forceinline__ void tp_score1_stage(int64_t qt, int64_t br, const fl
         for (int i = t; i < TC_NB * IDX_DIM / 4; i += 128) {
             const int r = i / (IDX_DIM / 4), c = i % (IDX_DIM / 4);
             float4 v = make_float4(0.f, 0.f, 0.f, 0.f);
-            if (b0 + r < hi_nbid) v = reinterpret_cast<const float4*>(pooled + (b0 + r) * ps)[c];
+            if (b0 + r < hi_nbid) v = key_load4(pooled + (b0 + r) * ps + c * 4);
             *reinterpret_cast<uint4*>(sK + r * TC_KS + c * 4) =
                 make_uint4(tf32_hi(v.x), tf32_hi(v.y), tf32_hi(v.z), tf32_hi(v.w));
         }
@@ -1564,7 +1564,7 @@ __device__ __forceinline__ void tp_score1_stage(int64_t qt, int64_t br, const fl
         }
     }
 }
-__global__ void __launch_bounds__(128) tp_score1_kernel(const float* __restrict__ pooled, int64_t ps,
+__global__ void __launch_bounds__(128) tp_score1_kernel(const IdxKey* __restrict__ pooled, int64_t ps,
                                                         const float* __restrict__ q_idx,
                                                         const int32_t* __restrict__ steps, int64_t nq,
                                                         int64_t max_blocks, int64_t reach, float* __restrict__ out,
@@ -1810,7 +1810,7 @@ __global__ void __launch_bounds__(TPB_T) tp_band_kernel(const float* __restrict_
 // where block_scores_tc_kernel holds other queries and blocks; an MMA output element depends only on its own row of
 // A, column of B and accumulator, so the element is the 3xTF32 score bit for bit.  Warp w takes tiles w, w + 4, ...:
 // tile j holds the j-th listed block of every residue.
-__device__ __forceinline__ void tp_rescore_stage(int64_t qi, const float* __restrict__ pooled, int64_t ps,
+__device__ __forceinline__ void tp_rescore_stage(int64_t qi, const IdxKey* __restrict__ pooled, int64_t ps,
                                                  const float* __restrict__ q_idx, int64_t max_blocks,
                                                  const int* __restrict__ mode, const int* __restrict__ cnt,
                                                  const int* __restrict__ ids, const int* __restrict__ tiles,
@@ -1829,13 +1829,13 @@ __device__ __forceinline__ void tp_rescore_stage(int64_t qi, const float* __rest
     const int* lst = ids + qi * 8 * tp::kResCap;
     for (int j = warp; j < ntile; j += 4) {
         const int bcol = j < s_cnt[gid] ? lst[gid * tp::kResCap + j] : -1;   // this lane's column: gid
-        const float* kr = pooled + (int64_t) (bcol >= 0 ? bcol : 0) * ps;
+        const IdxKey* kr = pooled + (int64_t) (bcol >= 0 ? bcol : 0) * ps;
         float acc[IDX_HEADS][4];
 #pragma unroll
         for (int h = 0; h < IDX_HEADS; ++h) acc[h][0] = acc[h][1] = acc[h][2] = acc[h][3] = 0.f;
 #pragma unroll 4
         for (int k0 = 0; k0 < IDX_DIM; k0 += 8) {
-            const float kx0 = bcol >= 0 ? kr[k0 + tig] : 0.f, kx1 = bcol >= 0 ? kr[k0 + tig + 4] : 0.f;
+            const float kx0 = bcol >= 0 ? key_load(kr + k0 + tig) : 0.f, kx1 = bcol >= 0 ? key_load(kr + k0 + tig + 4) : 0.f;
             uint32_t bh[2], bl[2];
             bh[0] = tf32_hi(kx0);
             bh[1] = tf32_hi(kx1);
@@ -1874,7 +1874,7 @@ __device__ __forceinline__ void tp_rescore_stage(int64_t qi, const float* __rest
         }
     }
 }
-__global__ void __launch_bounds__(128) tp_rescore_kernel(const float* __restrict__ pooled, int64_t ps,
+__global__ void __launch_bounds__(128) tp_rescore_kernel(const IdxKey* __restrict__ pooled, int64_t ps,
                                                          const float* __restrict__ q_idx, int64_t max_blocks,
                                                          const int* __restrict__ mode, const int* __restrict__ cnt,
                                                          const int* __restrict__ ids, const int* __restrict__ tiles,
@@ -1886,7 +1886,7 @@ __global__ void __launch_bounds__(128) tp_rescore_kernel(const float* __restrict
 // the band kernel flagged it and striding over its 128-block ranges from `x0` by `xs`.  Each 32-block tile is computed
 // as block_scores_tc_kernel computes it (the same shared-memory tiles, warps, MMAs and sums), so every score of the
 // tile is its 3xTF32 score.
-__device__ __forceinline__ void tp_full_stage(int64_t x0, int64_t xs, int64_t qt, const float* __restrict__ pooled, int64_t ps,
+__device__ __forceinline__ void tp_full_stage(int64_t x0, int64_t xs, int64_t qt, const IdxKey* __restrict__ pooled, int64_t ps,
                                               const float* __restrict__ q_idx, const int32_t* __restrict__ steps,
                                               int64_t nq, int64_t max_blocks, int64_t reach,
                                               const int* __restrict__ tiles, float* __restrict__ out) {
@@ -1918,7 +1918,7 @@ __device__ __forceinline__ void tp_full_stage(int64_t x0, int64_t xs, int64_t qt
             for (int i = t; i < TC_NB * IDX_DIM / 4; i += 128) {
                 const int r = i / (IDX_DIM / 4), c = i % (IDX_DIM / 4);
                 float4 v = make_float4(0.f, 0.f, 0.f, 0.f);
-                if (b0 + r < hi_nbid) v = reinterpret_cast<const float4*>(pooled + (b0 + r) * ps)[c];
+                if (b0 + r < hi_nbid) v = key_load4(pooled + (b0 + r) * ps + c * 4);
                 *reinterpret_cast<float4*>(sK + r * TC_KS + c * 4) = v;
             }
             __syncthreads();
@@ -1973,7 +1973,7 @@ __device__ __forceinline__ void tp_full_stage(int64_t x0, int64_t xs, int64_t qt
         }
     }
 }
-__global__ void __launch_bounds__(128) tp_full_kernel(const float* __restrict__ pooled, int64_t ps,
+__global__ void __launch_bounds__(128) tp_full_kernel(const IdxKey* __restrict__ pooled, int64_t ps,
                                                       const float* __restrict__ q_idx,
                                                       const int32_t* __restrict__ steps, int64_t nq,
                                                       int64_t max_blocks, int64_t reach,
@@ -2089,7 +2089,7 @@ bool tp_device_ok() {
 
 uint64_t qsa_two_pass_scratch_bytes(int64_t nq_cap, int64_t max_blocks) { return two_pass::layout(nq_cap, max_blocks).total; }
 
-bool qsa_two_pass_keys(const float* pooled, int64_t pooled_stride, int64_t n_blocks, int64_t nq_cap, int64_t max_blocks, void* scratch,
+bool qsa_two_pass_keys(const IdxKey* pooled, int64_t pooled_stride, int64_t n_blocks, int64_t nq_cap, int64_t max_blocks, void* scratch,
                        uint64_t scratch_bytes, void* stream) {
     if (!tp_device_ok() || n_blocks > max_blocks || nq_cap <= 0 || nq_cap > 4096) return false;
     const two_pass::Layout L = two_pass::layout(nq_cap, max_blocks);
@@ -2102,7 +2102,7 @@ bool qsa_two_pass_keys(const float* pooled, int64_t pooled_stride, int64_t n_blo
     return true;
 }
 
-bool qsa_block_scores_two_pass(const float* pooled, int64_t pooled_stride, const float* dead, const float* q_idx, const int32_t* steps,
+bool qsa_block_scores_two_pass(const IdxKey* pooled, int64_t pooled_stride, const IdxKey* dead, const float* q_idx, const int32_t* steps,
                                int64_t nq, int64_t nq_cap, int64_t max_blocks, const QsaShapes& s, float* scores,
                                void* scratch, uint64_t scratch_bytes, void* stream, int64_t active_blocks) {
     if (nq <= 0) return true;

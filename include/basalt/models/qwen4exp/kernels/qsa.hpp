@@ -84,6 +84,7 @@
 // The RAW tail is fp32 for the same reason and because it is only `idx_block - 1` rows.
 #pragma once
 
+#include "basalt/models/qwen4exp/kernels/idx_key.hpp"
 #include <cstdint>
 
 namespace basalt::kernels {
@@ -211,8 +212,8 @@ void kv_gather(const uint16_t* k_pool, const uint16_t* v_pool, const int32_t* pa
 /// this key at all after the first block.
 struct QsaIndexerBuffers {
     float* tail = nullptr;
-    float* dead = nullptr;
-    float* pooled = nullptr;
+    IdxKey* dead = nullptr;
+    IdxKey* pooled = nullptr;
     int64_t pooled_stride = 0;   ///< floats from a pooled row to the next (idx_dim: contiguous)
     int32_t* block_pos = nullptr;
 };
@@ -260,7 +261,7 @@ void indexer_key_append(const float* raw, const int32_t* pos_dev, int32_t pos_ba
 /// The Relu is PER HEAD and the sum is over heads AFTERWARDS: `relu(sum_h dot_h)` is the rival reading, and it
 /// is a different number whenever any head's dot is negative.  Flipping one query head's sign can never lower
 /// the score, which is the property the test asserts.  There is NO softmax and NO 1/sqrt(d) here.
-void qsa_index(const float* pooled, int64_t n_bid, const float* q_idx, const float* bias, const QsaShapes& s,
+void qsa_index(const IdxKey* pooled, int64_t n_bid, const float* q_idx, const float* bias, const QsaShapes& s,
                int64_t n_kv, float* cell_scores, void* stream);
 
 /// The largest `qsa_selection_width(n_kv)` cells of `cell_scores`, ascending, into `ids`.
@@ -325,7 +326,7 @@ void qsa_gate_apply(const float* attn, const float* q_full, const QsaShapes& s, 
 // capacity LARGER than this token needs is correct, not merely safe.
 
 /// `max_blocks` must be at least `(max_cells / idx_block) + 2`.
-void qsa_index_step(const float* pooled, const float* q_idx, const float* bias, const QsaShapes& s,
+void qsa_index_step(const IdxKey* pooled, const float* q_idx, const float* bias, const QsaShapes& s,
                     const int32_t* step, int64_t max_blocks, float* cell_scores, void* stream);
 
 /// `cap` must be `qsa_selection_width(kTopkMaxCells, s)` - the largest width the kernel can ever write.

@@ -20,6 +20,7 @@
 // NVFP4 pools (rotated: the query post rotates the queries, the caller rotates the attention output back and gates it).
 #pragma once
 
+#include "basalt/models/qwen4exp/kernels/idx_key.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_stream.hpp"
 #include "basalt/models/qwen4exp/kernels/native_qsa_indexer.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa.hpp"
@@ -46,7 +47,8 @@ struct QsaSegSlot {
     int32_t* page_table = nullptr;
     KvHostPools host;                                 ///< the host copy; all null when resident
     KvStreamMap map;                                  ///< a streamed slot's residency map; null `ctl` when resident
-    float *tail = nullptr, *dead = nullptr, *pooled = nullptr;
+    float* tail = nullptr;
+    IdxKey *dead = nullptr, *pooled = nullptr;
     float* tail_snap = nullptr;                       ///< ((idx_block - 1) * idx_dim) floats: the tail before the window
     int32_t* block_pos = nullptr;
     int32_t max_cells = 0;

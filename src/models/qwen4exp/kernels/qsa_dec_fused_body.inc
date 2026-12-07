@@ -94,13 +94,14 @@ __device__ __forceinline__ void append_q8_row(float x, int d, long long pos, int
 // is taken before the norm's reduction.
 template <bool TAB>
 __device__ __forceinline__ void indexer_append_row(const float* raw, int pos, const float* gamma, float epsilon,
-                                                   float* tail, float* dead, float* pooled, int ps, int32_t* block_pos,
+                                                   float* tail, IdxKey* dead, IdxKey* pooled, int ps, int32_t* block_pos,
                                                    int max_cells, const RopeArgs& ra, float* values, float* partials, int rope_off) {
     const int d = threadIdx.x;
     if (pos < 0 || pos >= max_cells) return;
     const int slot = pos % R;
     const bool fold = pos == 0 || slot == R - 1;       // the row completes a block (or is the first)
-    float incoming = 0.0f, tl[R - 1] = {}, g = 0.0f, dd = 0.0f;
+    float incoming = 0.0f, tl[R - 1] = {}, g = 0.0f;
+    IdxKey dd{};
     if (d < ID) {
         incoming = raw[d];
         if (fold) {
@@ -150,8 +151,8 @@ __device__ __forceinline__ void indexer_append_row(const float* raw, int pos, co
             const float a = values[pair], z = values[pair + ROT / 2];
             y = d < ROT / 2 ? a * c - z * sn : a * sn + z * c;
         }
-        pooled[std::size_t(b) * ps + d] = y;
-        if (pos == 0) dead[d] = y;
+        key_store(pooled + std::size_t(b) * ps + d, y);
+        if (pos == 0) key_store(dead + d, y);
         else pooled[std::size_t(b + 1) * ps + d] = dd;
         if (d == 0 && pos != 0) *block_pos = rope_pos;
     }

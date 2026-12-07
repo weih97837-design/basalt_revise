@@ -30,6 +30,7 @@
 // all five would be a percent-level error on the three that matter (`s_gemv_q8k_parity`, `bf16_gemv_parity`).
 #pragma once
 
+#include "basalt/models/qwen4exp/kernels/idx_key.hpp"
 #include "basalt/models/qwen4exp/decode/layout.hpp"
 #include "basalt/core/weights.hpp"
 
@@ -253,8 +254,8 @@ struct QsaState {
     int64_t idx_pooled_rows = 0;     ///< rows of `idx_pooled` (a ring, which has no indexer, keeps 2)
 
     float* idx_tail = nullptr;       ///< (idx_block - 1, idx_dim): the raw tail of the block being filled
-    float* idx_dead = nullptr;       ///< (idx_dim,): the spare slot's key, CONSTANT for the sequence
-    float* idx_pooled = nullptr;     ///< (max_cells/idx_block + 2) rows of idx_dim, `idx_pooled_stride` floats apart
+    basalt::kernels::IdxKey* idx_dead = nullptr;   ///< (idx_dim,): the spare slot's key, CONSTANT for the sequence
+    basalt::kernels::IdxKey* idx_pooled = nullptr;   ///< (max_cells/idx_block + 2) rows of idx_dim, `idx_pooled_stride` values apart
     int64_t idx_pooled_stride = 0;   ///< idx_dim: the state's own rows; layers x idx_dim: a session's layers interleaved
     int32_t* idx_block_pos = nullptr;
 

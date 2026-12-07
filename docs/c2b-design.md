@@ -29,6 +29,8 @@ on the fly. Queries are rotated and the output rotated back, as with NVFP4. Noth
 | C2B | 12.5 MiB, fixed | 2.9 MiB | 24 MiB | 106 MiB | 200 MiB |
 
 Computed from the layouts (without the pooled index keys and rope tables, which both formats have); not measured.
+The pooled index keys are stored in FP16 for every K/V format (`kernels/idx_key.hpp`): 64 B a cell and QSA layer, half
+of the FP32 they are computed in.
 C2B takes less than NVFP4 past about 5 K cells. A slot with no conversation still holds the dense 12.5 MiB.
 
 On a server on one card the store is elastic, like the other formats' pools (`decode/kv_arena.hpp`): only the cells a

@@ -1,4 +1,5 @@
 #pragma once
+#include "basalt/models/qwen4exp/kernels/idx_key.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa.hpp"
 #include "basalt/models/qwen4exp/kernels/rope_scaling.hpp"
 
@@ -45,7 +46,8 @@ struct QsaCommitLayer {
     const float* raw = nullptr;
     const float* tail_snap = nullptr;
     const float* gamma = nullptr;
-    float *tail = nullptr, *dead = nullptr, *pooled = nullptr;
+    float* tail = nullptr;
+    IdxKey *dead = nullptr, *pooled = nullptr;
     int32_t* block_pos = nullptr;
     int max_cells = 0;
     int pooled_stride = 0;   ///< floats from a pooled row to the next

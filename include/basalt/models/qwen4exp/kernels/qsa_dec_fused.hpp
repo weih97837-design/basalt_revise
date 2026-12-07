@@ -11,6 +11,7 @@
 // its slot (qsa_seg.hpp).
 #pragma once
 
+#include "basalt/models/qwen4exp/kernels/idx_key.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_stream.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa.hpp"
 #include "basalt/models/qwen4exp/kernels/rope_scaling.hpp"
@@ -38,7 +39,8 @@ struct QsaDecKvPost {
     KvHostPools host;                   ///< the host copy, when the cache streams
     const float* idx_raw = nullptr;     ///< [n][idx_dim] raw indexer keys; null: no indexer (a dense layer)
     const float* idx_k_norm = nullptr;  ///< [idx_dim]
-    float *tail = nullptr, *dead = nullptr, *pooled = nullptr;
+    float* tail = nullptr;
+    IdxKey *dead = nullptr, *pooled = nullptr;
     int32_t* block_pos = nullptr;
     float* tail_snap = nullptr;         ///< non-null: the tail ((idx_block - 1) * idx_dim) copied here first
     int max_cells = 0;
