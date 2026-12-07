@@ -509,9 +509,9 @@ int32_t* identity_page_table(int64_t pages, int64_t mul) {
     basalt::core::device_copy(t, tab.data(), tab.size() * 4, cudaMemcpyHostToDevice);
     return t;
 }
-// The codebook (256 floats), the sealed count and one sequence's seal scratch, besides the store
+// The codebook (seal::CODEBOOK floats), the sealed count and one sequence's seal scratch, besides the store
 uint64_t kv_seal_state_bytes(const QsaShapes& s, int bits, int64_t max_cells) {
-    return basalt::kernels::kv_seal_store_bytes(s, bits, max_cells) + 256 * 4 + 16 +
+    return basalt::kernels::kv_seal_store_bytes(s, bits, max_cells) + basalt::kernels::seal::CODEBOOK * 4 + 16 +
            basalt::kernels::kv_seal_scratch_bytes(s, bits, 1) + 4 * 16;
 }
 uint64_t kv_pool_bytes(const QsaShapes& s, int64_t pages, bool k8v5, bool hybrid, bool int8) {
@@ -840,10 +840,10 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
         st.host.ring_blocks = basalt::kernels::kKvSealRing / s.page_size;
         st.host.store = c.take_bytes(basalt::kernels::kv_seal_store_bytes(s, st.seal_bits, max_cells));
         st.host.sealed = c.take<int32_t>(1);
-        float* codebook = c.take<float>(256);
+        float* codebook = c.take<float>(basalt::kernels::seal::CODEBOOK);
         st.host.codebook = codebook;
         st.seal_scratch = c.take_bytes(basalt::kernels::kv_seal_scratch_bytes(s, st.seal_bits, 1));
-        float table[256] = {};
+        float table[basalt::kernels::seal::CODEBOOK] = {};
         basalt::kernels::seal::build_codebook(table);
         basalt::core::device_copy(codebook, table, sizeof(table), cudaMemcpyHostToDevice);
         cudaMemsetAsync(st.page_table, 0xFF, (size_t) pages * 4, nullptr);   // no slot pool: the slot writes are skipped
