@@ -944,6 +944,23 @@ void qsa_state_release(QsaState& st) {
     }
 }
 
+void qsa_seal_tables(const QsaState& st, void* stream) {
+    if (st.kv_mode != 3) return;
+    cudaStream_t cs = (cudaStream_t) stream;
+    static const std::vector<float> codebook = [] {
+        std::vector<float> t(basalt::kernels::seal::CODEBOOK);
+        basalt::kernels::seal::build_codebook(t.data());
+        return t;
+    }();
+    cudaMemcpyAsync((void*) st.host.codebook, codebook.data(), codebook.size() * 4, cudaMemcpyHostToDevice, cs);
+    cudaMemsetAsync(st.page_table, 0xFF, (size_t) st.n_pages * 4, cs);   // no slot pool: the slot writes are skipped
+}
+
+size_t qsa_seal_block_bytes(const ModelGeometry& g) {
+    // a dense block: every head's page_size rows of head_dim FP16 values (KvHostPools::dense_block's layout)
+    return (size_t) g.n_head_kv * (size_t) qsa_shapes(g).page_size * (size_t) g.head_dim * 2;
+}
+
 void qsa_state_zero(const QsaState& st, const ModelGeometry& g, void* stream) {
     const QsaShapes s = qsa_shapes(g);
     cudaStream_t cs = (cudaStream_t) stream;
@@ -985,13 +1002,7 @@ void qsa_state_zero(const QsaState& st, const ModelGeometry& g, void* stream) {
     // carries the unwritten cells past the end, which nothing reads.
     if (st.kv_mode == 1) basalt::kernels::kv_stream_reset(st.map, stream);
     if (st.kv_mode == 3) {
-        static const std::vector<float> codebook = [] {
-            std::vector<float> t(basalt::kernels::seal::CODEBOOK);
-            basalt::kernels::seal::build_codebook(t.data());
-            return t;
-        }();
-        cudaMemcpyAsync((void*) st.host.codebook, codebook.data(), codebook.size() * 4, cudaMemcpyHostToDevice, cs);
-        cudaMemsetAsync(st.page_table, 0xFF, (size_t) st.n_pages * 4, cs);   // no slot pool: the slot writes are skipped
+        qsa_seal_tables(st, stream);
         basalt::kernels::kv_seal_reset(st.host, stream);
     }
     cudaMemsetAsync(st.idx_tail, 0, (size_t) (s.idx_block - 1) * s.idx_dim * 4, cs);

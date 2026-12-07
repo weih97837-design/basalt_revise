@@ -2,10 +2,14 @@
 #include "basalt/models/qwen4exp/decode/conversation_snapshot.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_q4.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_k8v5.hpp"
+#include "basalt/models/qwen4exp/kernels/kv_seal.hpp"
+#include "basalt/models/qwen4exp/kernels/seal_codec.hpp"
+#include "basalt/models/qwen4exp/decode/layer.hpp"
 #include "basalt/models/qwen4exp/decode/kv_arena.hpp"
 #include "conversation_checked.hpp"
 #include <cuda_runtime.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <limits>
@@ -16,7 +20,15 @@ struct Layout {
     int format;
     int64_t cells, pooled_rows, page_size;
     size_t data, scales, pooled, value_data, value_scales;
+    size_t seal_block = 0;   // a sealed state: the bytes of one sealed block (all heads, K and V)
 };
+
+// A sealed state (kv_mode 3) keeps its cells in three parts, which the image holds as its K, V and K-scale arrays: the dense
+// sink and ring (K, then V, whole), the sealed blocks of the cells before `upto`, and (as the V-scale array) the sealed count.
+int64_t seal_blocks(int64_t upto) {
+    const int64_t past = upto - basalt::kernels::kKvSealSink;
+    return past > 0 ? (past + basalt::kernels::seal::BLOCK - 1) / basalt::kernels::seal::BLOCK : 0;
+}
 
 bool valid_extent(const QsaState& st, int64_t upto, std::string& error) {
     const int64_t page = basalt::kernels::qsa_real_shapes().page_size;
@@ -38,6 +50,26 @@ bool layout(const QsaState& st, const ModelGeometry& g, int64_t upto, bool index
         return false;
     }
     const auto s = basalt::kernels::qsa_real_shapes();
+    if (st.kv_mode == 3) {
+        if (st.seal_bits == 0 || g.n_head_kv <= 0 || g.head_dim <= 0 || g.idx_key_dim <= 0) {
+            error = "conversation snapshot: invalid sealed K/V geometry";
+            return false;
+        }
+        const int64_t cells = ((upto + s.page_size - 1) / s.page_size) * s.page_size;
+        const int64_t pooled = index && upto > 0 ? upto / s.idx_block + 1 : 0;
+        l = {64 + st.seal_bits, cells, pooled, s.page_size, 0, 0, 0, 0, 0};
+        l.seal_block = (size_t) g.n_head_kv * 2 * (size_t) basalt::kernels::seal::block_bytes(st.seal_bits);
+        using conversation_detail::product;
+        if (!product(l.data, {(uint64_t) st.n_slots, (uint64_t) qsa_seal_block_bytes(g)}) ||
+            !product(l.scales, {(uint64_t) seal_blocks(upto), (uint64_t) l.seal_block}) ||
+            !product(l.pooled, {(uint64_t) pooled, (uint64_t) g.idx_key_dim, sizeof(basalt::kernels::IdxKey)})) {
+            error = "conversation snapshot: K/V byte count overflow";
+            return false;
+        }
+        l.value_data = l.data;
+        l.value_scales = sizeof(int32_t);
+        return true;
+    }
     const bool int8_keys = st.kv_int8 || st.kv_hybrid;
     if (g.n_head_kv <= 0 || g.head_dim <= 0 || g.head_dim > INT32_MAX || g.idx_key_dim <= 0 ||
         (st.kv_q4 && g.head_dim % 32) || (st.kv_k8v5 && g.head_dim % 32) ||
@@ -89,6 +121,7 @@ bool layout(const QsaState& st, const ModelGeometry& g, int64_t upto, bool index
 
 std::array<void*, 5> pools(const QsaState& st, bool resident = false) {
     const bool host = st.kv_mode != 0 && !resident;
+    if (st.kv_mode == 3) return {st.k_pool, st.v_pool, st.host.store, st.host.sealed, st.idx_pooled};
     if (st.kv_hybrid) return {st.k_q, st.v_q4, st.k_scale, nullptr, st.idx_pooled};
     if (st.kv_k8v5)
         return {host ? st.host.k_q80 : st.k_q80, host ? st.host.v_q51 : st.v_q51, nullptr, nullptr, st.idx_pooled};
@@ -102,7 +135,7 @@ std::array<void*, 5> pools(const QsaState& st, bool resident = false) {
 
 bool valid(const QsaState& st, const Layout& l, int64_t upto, std::string& error) {
     if (upto < 0 || upto > st.max_cells || st.n_pages < 0 || l.cells / l.page_size > st.n_pages ||
-        st.kv_mode < 0 || st.kv_mode > 2 || st.n_slots <= 0 ||
+        st.kv_mode < 0 || st.kv_mode > 3 || st.n_slots <= 0 ||
         (st.kv_mode == 0 && st.n_slots < st.n_pages) ||
         l.pooled_rows > st.idx_pooled_rows || (st.kv_mode != 0 && !st.host.present())) {
         error = "conversation snapshot: invalid K/V extent or missing authoritative host pool";
@@ -186,6 +219,11 @@ void page_span(const QsaState& st, const Layout& l, size_t bytes, size_t i, size
         stride = page != 0 ? (size_t) st.idx_pooled_stride * sizeof(basalt::kernels::IdxKey) : 0;
         return;
     }
+    if (st.kv_mode == 3) {   // the dense pools and the count are whole; the sealed blocks lie store_stride apart
+        page = i == 2 && bytes ? l.seal_block : bytes;
+        stride = i == 2 && bytes ? (size_t) st.host.store_stride : page;
+        return;
+    }
     page = l.cells > 0 && bytes ? bytes / (size_t) (l.cells / l.page_size) : 0;
     stride = i < 4 && st.page_mul > 1 && st.kv_group != nullptr ? page * (size_t) st.page_mul : page;
 }
@@ -235,10 +273,22 @@ bool conversation_kv_save(ConversationKv& image, const QsaState& st, const Model
     const auto src = pools(st);
     const std::array<size_t,5> sizes = {l.data, l.value_data, l.scales, l.value_scales, l.pooled};
     const std::array<ConversationBuffer*,5> dst = {&image.k, &image.v, &image.k_scale, &image.v_scale, &image.pooled};
+    // a sealed state: the blocks the image holds sealed already, of cells that did not change, are kept (read before the
+    // count is overwritten); the dense pools and the count are copied whole
+    int64_t sealed_keep = 0;
+    if (st.kv_mode == 3 && image.format == l.format && image.v_scale.size() == sizeof(int32_t)) {
+        int32_t old = 0;
+        image.v_scale.visit(0, sizeof old, [&](const uint8_t* p, size_t n, size_t at) { std::memcpy((uint8_t*) &old + at, p, n); return true; });
+        // whole blocks of cells before both the old sealed count and the first changed cell
+        const int64_t before = std::min<int64_t>(old, unchanged_tokens) - basalt::kernels::kKvSealSink;
+        sealed_keep = before > 0 ? before / basalt::kernels::seal::BLOCK : 0;
+        sealed_keep = std::min<int64_t>({sealed_keep, seal_blocks(upto), (int64_t) (image.k_scale.size() / l.seal_block)});
+    }
     for (size_t i = 0; i < dst.size(); ++i) {
         // Recopy the partial page and the indexer's moving spare row. Completed
         // pages/rows strictly before the first rewritten token remain identical.
         const size_t keep = i == 4 ? (index ? size_t(unchanged_tokens / basalt::kernels::qsa_real_shapes().idx_block) * g.idx_key_dim * sizeof(basalt::kernels::IdxKey) : 0)
+                          : st.kv_mode == 3 ? (i == 2 ? (size_t) sealed_keep * l.seal_block : 0)
                                   : l.cells ? (sizes[i] / size_t(l.cells)) * size_t(whole_cells) : 0;
         if (keep > dst[i]->size()) { error = "conversation snapshot: missing reusable prefix"; return false; }
         dst[i]->resize_for_overwrite(sizes[i]);   // every new byte is copied in below
@@ -307,6 +357,7 @@ bool conversation_kv_restore(const ConversationKv& image, const QsaState& st, co
                 return paged_transfer(true, dst[i], page, stride, const_cast<uint8_t*>(p), n, at, error);
             })) return false;
     }
+    qsa_seal_tables(st, nullptr);   // a slot restored before it was ever zeroed has no codebook yet
     return settle_resident(st, g, upto, error);
 }
 
@@ -337,6 +388,7 @@ bool conversation_kv_copy(const QsaState& from, const QsaState& to, const ModelG
             if (e != cudaSuccess) { error = std::string("conversation snapshot copy: ") + cudaGetErrorString(e); return false; }
         }
     }
+    qsa_seal_tables(to, nullptr);
     return settle_resident(to, g, upto, error);
 }
 

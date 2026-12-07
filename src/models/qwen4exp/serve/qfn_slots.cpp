@@ -170,6 +170,15 @@ bool QfnEngine::stage_regions(size_t k, int b, std::vector<basalt::core::DeviceR
         out.push_back({st.idx_tail, z.tail});
         out.push_back({st.idx_dead, z.dead});
         out.push_back({st.idx_block_pos, z.block_pos});
+        if (st.kv_mode == 3) {
+            // a sealed layer: the dense ring (the last cells, which later cells overwrite) and the sealed count.  Its sink
+            // and its sealed blocks stay as they are at a later position (written once, sealed only further on).
+            const size_t blk = basalt::core::qsa_seal_block_bytes(g);
+            const size_t sink = (size_t) st.host.sink_blocks * blk, ring = (size_t) st.host.ring_blocks * blk;
+            out.push_back({(uint8_t*) st.k_pool + sink, ring});
+            out.push_back({(uint8_t*) st.v_pool + sink, ring});
+            out.push_back({st.host.sealed, sizeof(int32_t)});
+        }
     }
     return true;
 }

@@ -240,19 +240,12 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     const int seal_bits = cli::kv_seal_bits(o.kv);     // C2B/C3B/C4B: trellis-coded K/V (kv_seal.hpp)
     basalt::core::qsa_set_kv_seal(seal_bits);
     if (seal_bits != 0) {
-        // the sealed blocks are not saved, copied between cards or rewound yet: no layer split and no reuse of a
-        // conversation's cells
+        // the sealed blocks are not copied between cards yet: no layer split
         if (split_mode) {
             basalt::log::error("basalt generate", "--kv %s does not run with a layer split (yet)", o.kv.c_str());
             return 2;
         }
         split_want = false;
-        if (o.serve && (o.prompt_cache > 0 || o.conversation_cache_mib > 0))
-            basalt::log::warn("basalt serve", "--kv %s: the prompt cache and conversation caching are off (every request "
-                                              "reads its whole prompt)", o.kv.c_str());
-        o.prompt_cache = 0;
-        o.conversation_cache_mib = 0;
-        o.conversation_cache_disk_mib = 0;
     }
     if (const auto code = cli::validate_kv_streaming(o)) return *code;
     basalt::core::qsa_set_kv_resident(o.kv_resident);

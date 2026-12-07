@@ -366,6 +366,11 @@ void qsa_kv_resolve(const QsaState& st, const ModelGeometry& g, const int32_t* i
 /// Zeroes the pools AND the indexer, so a fresh sequence matches the reference's own `zeros()`.  The KV pool
 /// matters even for cells that are never attended, because `kv_gather` reads whatever the selection names.
 void qsa_state_zero(const QsaState& st, const ModelGeometry& g, void* stream);
+/// A sealed state (kv_mode 3): writes its codebook and its page table, which qsa_state_zero writes too.  A restore into a
+/// slot that was never zeroed (a lazy one) calls it once the slot is backed.
+void qsa_seal_tables(const QsaState& st, void* stream);
+/// A sealed state: the bytes of its dense sink and of its ring (K, V each), and where the ring starts.
+size_t qsa_seal_block_bytes(const ModelGeometry& g);
 /// A prompt-time stage's QSA state: the K/V of every cell in VRAM with the identity page table, and the indexer; none
 /// of the decode state (rope tables, per-token staging).  `qsa_prompt_state_carve` lays its pointers out over `base`
 /// (DEVICE memory, `qsa_prompt_state_bytes` long) and writes nothing; `qsa_prompt_state_clear` zeroes it and writes the

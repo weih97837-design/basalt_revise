@@ -43,6 +43,13 @@ The prompt path decodes a layer into an FP16 staging pool (the whole context: 2 
 attention on it, and seals the chunk's blocks from it. The pool is part of the prompt path's buffers, which a server
 borrows from the expert cache while it reads a prompt.
 
+## Caches
+A conversation image holds a sealed layer's cells in three parts: the dense sink and ring (whole), the sealed blocks of the
+cells before its end, and the sealed count. A later save keeps the blocks it holds sealed already, of cells that did not
+change. A prompt checkpoint (the running state) adds each sealed layer's ring and sealed count: the sink and the sealed
+blocks before the checkpoint do not change later (the sink is written once, sealing only moves forward), so a rewind to a
+checkpoint is exact. The RAM and disk tiers store the image as bytes, as for any format.
+
 ## Not yet
-Prompt cache, conversation cache, KV streaming and a layer split are off or refused with c2b|c3b|c4b.
+KV streaming and a layer split are refused with c2b|c3b|c4b.
 The MTP drafter keeps INT8.
