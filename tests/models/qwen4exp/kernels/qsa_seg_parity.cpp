@@ -13,6 +13,7 @@
 #include "basalt/models/qwen4exp/kernels/qsa_seg.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa_select.hpp"
 #include "basalt/models/qwen4exp/kernels/rope_scaling.hpp"
+#include "idx_key_host.hpp"
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -72,7 +73,8 @@ struct Slot {
     uint16_t *ks, *vs, *hks, *hvs, *kp, *vp;
     uint8_t *k4, *v4;   // NVFP4 blocks (kv_q4.hpp layout)
     int32_t* table;
-    float *tail, *dead, *pooled, *snap;
+    float *tail, *snap;
+    k::IdxKey *dead, *pooled;
     int32_t* bpos;
 };
 Slot make_slot(std::mt19937& rng) {
@@ -86,7 +88,7 @@ Slot make_slot(std::mt19937& rng) {
     x.kp = dalloc<uint16_t>(ROWS * HD); x.vp = dalloc<uint16_t>(ROWS * HD);
     x.k4 = dalloc<uint8_t>(ROWS * Q4B); x.v4 = dalloc<uint8_t>(ROWS * Q4B);
     x.table = dalloc<int32_t>(PAGES);
-    x.tail = dalloc<float>(TS); x.dead = dalloc<float>(ID); x.pooled = dalloc<float>((size_t) MAXB * ID);
+    x.tail = dalloc<float>(TS); x.dead = dalloc<k::IdxKey>(ID); x.pooled = dalloc<k::IdxKey>((size_t) MAXB * ID);
     x.snap = dalloc<float>(TS); x.bpos = dalloc<int32_t>(1);
     std::vector<int8_t> c(ROWS * HD);
     std::vector<uint16_t> sc(ROWS * HD / 64), hp(ROWS * HD);
@@ -115,7 +117,12 @@ Slot make_slot(std::mt19937& rng) {
         for (auto& v : h) v = nd(rng) * scale;
         up(d, h);
     };
-    rf(x.tail, TS, 1.f); rf(x.dead, ID, 1.f); rf(x.pooled, (size_t) MAXB * ID, 1.f);
+    auto rk = [&](k::IdxKey* d, size_t n) {
+        std::vector<float> h(n);
+        for (auto& v : h) v = nd(rng);
+        up(d, idx_key_test::to_keys(h));
+    };
+    rf(x.tail, TS, 1.f); rk(x.dead, ID); rk(x.pooled, (size_t) MAXB * ID);
     return x;
 }
 Slot clone(const Slot& a) {

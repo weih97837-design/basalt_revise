@@ -7,6 +7,7 @@
 #include "basalt/models/qwen4exp/kernels/qsa.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa_seg.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa_select.hpp"
+#include "idx_key_host.hpp"
 
 #include <cuda_runtime.h>
 
@@ -66,11 +67,11 @@ int main(int argc, char** argv) {
     std::mt19937 rng(7);
     std::normal_distribution<float> nd(0.0f, 1.0f);
     std::vector<float> pooled((size_t) MAXB * ID), dead(ID);
-    for (auto& x : pooled) x = nd(rng);
-    for (auto& x : dead) x = nd(rng);
-    float *d_pooled = dalloc<float>(pooled.size()), *d_dead = dalloc<float>(dead.size());
-    up(d_pooled, pooled);
-    up(d_dead, dead);
+    for (auto& x : pooled) x = idx_key_test::key_round(nd(rng));
+    for (auto& x : dead) x = idx_key_test::key_round(nd(rng));
+    k::IdxKey *d_pooled = dalloc<k::IdxKey>(pooled.size()), *d_dead = dalloc<k::IdxKey>(dead.size());
+    up(d_pooled, idx_key_test::to_keys(pooled));
+    up(d_dead, idx_key_test::to_keys(dead));
     float* d_q = dalloc<float>((size_t) 16 * IQ * ID);
     int32_t* d_steps = dalloc<int32_t>(16 * k::kStepCount);
     float *d_a = dalloc<float>((size_t) 16 * MAXB), *d_b = dalloc<float>((size_t) 16 * MAXB);
@@ -133,11 +134,11 @@ int main(int argc, char** argv) {
     {   // the segment entry: rows on two slots with different keys and lengths, against the reference kernel per slot
         const int nq = 6;
         std::vector<float> pooled2((size_t) MAXB * ID), dead2(ID);
-        for (auto& x : pooled2) x = nd(rng);
-        for (auto& x : dead2) x = nd(rng);
-        float *d_p2 = dalloc<float>(pooled2.size()), *d_dd2 = dalloc<float>(dead2.size());
-        up(d_p2, pooled2);
-        up(d_dd2, dead2);
+        for (auto& x : pooled2) x = idx_key_test::key_round(nd(rng));
+        for (auto& x : dead2) x = idx_key_test::key_round(nd(rng));
+        k::IdxKey *d_p2 = dalloc<k::IdxKey>(pooled2.size()), *d_dd2 = dalloc<k::IdxKey>(dead2.size());
+        up(d_p2, idx_key_test::to_keys(pooled2));
+        up(d_dd2, idx_key_test::to_keys(dead2));
         k::QsaSegSlot slots[2];
         slots[0].pooled = d_pooled; slots[0].dead = d_dead; slots[0].pooled_stride = (int32_t) ID;
         slots[1].pooled = d_p2; slots[1].dead = d_dd2; slots[1].pooled_stride = (int32_t) ID;
@@ -259,7 +260,7 @@ int main(int argc, char** argv) {
         char* flush = dalloc<char>(flush_n);
         const int64_t cap = k::qsa_selection_width(k::kTopkMaxCells, S_);
         int32_t* d_ids = dalloc<int32_t>((size_t) 3 * cap);
-        const double bytes = 12501.0 * ID * 4;
+        const double bytes = 12501.0 * ID * sizeof(k::IdxKey);
         for (int cold = 0; cold < 2; ++cold) {
             const double us = time_us(st, iters, cold ? flush : nullptr, flush_n,
                                       [&] { k::qsa_block_scores(d_pooled, (int64_t) ID, d_dead, d_q, d_steps, 3, MAXB, S_, d_a, st, -1, true); });
@@ -282,9 +283,9 @@ int main(int argc, char** argv) {
     {   // microbench at the serving depths: 3 to 8 rows, the keys of 40K and 131K contexts, warm and flushed
         const int64_t mb = 131072 / R + 1;
         std::vector<float> kh((size_t) mb * ID);
-        for (auto& x : kh) x = nd(rng);
-        float* d_k = dalloc<float>(kh.size());
-        up(d_k, kh);
+        for (auto& x : kh) x = idx_key_test::key_round(nd(rng));
+        k::IdxKey* d_k = dalloc<k::IdxKey>(kh.size());
+        up(d_k, idx_key_test::to_keys(kh));
         float* d_s = dalloc<float>((size_t) 8 * mb);
         std::vector<float> q((size_t) 8 * IQ * ID);
         for (auto& x : q) x = nd(rng);
@@ -301,7 +302,7 @@ int main(int argc, char** argv) {
                 steps[i * k::kStepCount + k::kStepWidth] = (int) k::qsa_selection_width(nkv, S_);
             }
             up(d_steps, steps);
-            const double bytes = (double) (ctx / R) * ID * 4;
+            const double bytes = (double) (ctx / R) * ID * sizeof(k::IdxKey);
             for (int cold = 0; cold < 2; ++cold) {
                 const double us = time_us(st, iters, cold ? flush : nullptr, flush_n,
                                           [&] { k::qsa_block_scores(d_k, (int64_t) ID, d_dead, d_q, d_steps, nq, mb, S_, d_s, st, -1, true); });
