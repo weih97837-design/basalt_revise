@@ -30,11 +30,6 @@ constexpr int SEAL_L = 10;
 constexpr int SEAL_CODEBOOK = 1024;
 constexpr int SEAL_RECORD_BYTES = 144;
 
-constexpr int seal_cbytes(int b) { return SEAL_D * b / 8; }
-constexpr int seal_bbytes(int b) {
-    return SEAL_BLOCK * seal_cbytes(b) + SEAL_BLOCK * 2 + SEAL_RECORD_BYTES;
-}
-
 // dynamic shared memory of the Viterbi kernel:
 //   cost0[256] + cost1[256] + work[256] floats, codebook[1024] floats,
 //   backpointers 320*256 uint8, code scratch 128 uint8
@@ -92,7 +87,7 @@ seal_mean_kernel(const float* __restrict__ x,
 
     const int tid = static_cast<int>(threadIdx.x);
     const size_t bb = static_cast<size_t>(blockIdx.x) *
-                      static_cast<size_t>(seal_bbytes(b));
+                      static_cast<size_t>(seal::block_bytes(b));
     const float* xb = x + static_cast<size_t>(blockIdx.x) *
                               (SEAL_BLOCK * SEAL_D);
 
@@ -167,7 +162,7 @@ seal_mean_kernel(const float* __restrict__ x,
     }
 
     uint8_t* rec = out + bb + static_cast<size_t>(SEAL_BLOCK) *
-                                  static_cast<size_t>(seal_cbytes(b)) +
+                                  static_cast<size_t>(seal::code_bytes(b)) +
                               SEAL_BLOCK * 2u;
 
     const int un = __shfl_sync(0xFFFFFFFFu, u, (tid & 31) ^ 1);
@@ -197,7 +192,7 @@ seal_viterbi_kernel(const float* __restrict__ x,
     constexpr int S = 1 << SH;
     constexpr int NA = 1 << b;
     constexpr int CB = SEAL_L - 2 * b;
-    constexpr int CBN = seal_cbytes(b);
+    constexpr int CBN = seal::code_bytes(b);
     constexpr int NBITS = SEAL_D * b;
     constexpr int T = SEAL_D + 64;
 
@@ -211,7 +206,7 @@ seal_viterbi_kernel(const float* __restrict__ x,
 
     const int tid = static_cast<int>(threadIdx.x);
     const size_t row = static_cast<size_t>(blockIdx.x);
-    const size_t bb = (row >> 4) * static_cast<size_t>(seal_bbytes(b));
+    const size_t bb = (row >> 4) * static_cast<size_t>(seal::block_bytes(b));
     const int trow = static_cast<int>(row & 15u);
 
     for (int i = tid; i < SEAL_CODEBOOK; i += 256) cbs[i] = cb[i];
@@ -362,8 +357,8 @@ seal_decode_kernel(const uint8_t* __restrict__ in,
 
     const int tid = static_cast<int>(threadIdx.x);
     const size_t bb = static_cast<size_t>(blockIdx.x) *
-                      static_cast<size_t>(seal_bbytes(b));
-    const int cbn = seal_cbytes(b);
+                      static_cast<size_t>(seal::block_bytes(b));
+    const int cbn = seal::code_bytes(b);
 
     const uint8_t* rec = in + bb + static_cast<size_t>(SEAL_BLOCK) *
                                        static_cast<size_t>(cbn) +

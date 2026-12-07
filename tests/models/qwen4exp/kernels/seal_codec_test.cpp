@@ -61,7 +61,7 @@ static void test_rotation() {
     CHECK(std::fabs(n1 - n0) <= 1e-5 * (n0 + 1.0), "rotate preserves the L2 norm");
     unrotate(x, s);
     double err = 0.0;
-    for (int d = 0; d < D; ++d) err = std::max(err, std::fabs(x[d] - keep[d]));
+    for (int d = 0; d < D; ++d) err = std::max(err, static_cast<double>(std::fabs(x[d] - keep[d])));
     CHECK(err < 1e-4, "unrotate(rotate(x)) returns x");
   }
 }
