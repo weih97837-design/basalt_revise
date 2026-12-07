@@ -6,9 +6,9 @@
 #include <vector>
 
 #ifdef __CUDACC__
-#define SEAL_HD __host__ __device__
+#define SEAL_HD __host__ __device__ inline
 #else
-#define SEAL_HD
+#define SEAL_HD inline
 #endif
 
 namespace basalt::kernels::seal {
