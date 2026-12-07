@@ -8,6 +8,9 @@ Per KV head (256 values), K and V each:
 - blocks of 16 tokens share a mean, stored as 4-bit offset-binary codes and one BF16 scale;
 - each token stores one BF16 scale (population std of the residual / 2) and a tail-biting trellis code
   (L = 10, CPTC codebook, a0 = 0x39C0, a1 = 0x4E00) of the normalised residual, b bits a value.
+The search is tail-biting in two passes (the state at the seam first, then a closed search from and to it). A single
+wrap-around pass left the path open on up to 4 rows in 10 and doubled the 4-bit error on a Gaussian source; closed,
+4-bit reaches the paper's 3.79 effective bits.
 A block of one head and role: 16 codes, 16 scales, a 144-byte mean record (1200 B at b = 2).
 
 ## Placement: the KV streaming path, with a compressed store in place of host memory

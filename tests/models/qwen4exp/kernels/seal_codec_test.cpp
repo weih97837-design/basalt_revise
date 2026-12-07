@@ -120,9 +120,9 @@ static void test_encoder() {
     mse[k] = acc / (200.0 * D) / 4.0;
     std::printf("encoder b=%d: mse/4 = %.6f\n", b, mse[k]);
   }
-  CHECK(mse[0] < 0.10, "b=2 mse/4 below 0.10");
-  CHECK(mse[1] < 0.03, "b=3 mse/4 below 0.03");
-  CHECK(mse[2] < 0.008, "b=4 mse/4 below 0.008");
+  CHECK(mse[0] < 0.078, "b=2 mse/4 below 0.078");
+  CHECK(mse[1] < 0.024, "b=3 mse/4 below 0.024");
+  CHECK(mse[2] < 0.0058, "b=4 mse/4 below 0.0058 (CPTC L = 10: 3.79 effective bits)");
   CHECK(mse[0] > mse[1] && mse[1] > mse[2], "mse decreases as b grows");
 }
 

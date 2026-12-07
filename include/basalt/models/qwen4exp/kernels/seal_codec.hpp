@@ -205,67 +205,57 @@ SEAL_HD uint32_t window(const uint8_t* code, int d, int b) {
 // Encoder (host only)
 // ---------------------------------------------------------------------------
 
+// Tail-biting search in two passes: a free Viterbi over the last and first PAD values picks the state at the seam,
+// then a second one over the D values starts and ends in that state, so every window decodes as it was costed.
+constexpr int PAD = 16;
+
 inline void encode_row(const float z[D], int b, const float cb[CODEBOOK], uint8_t* code) {
-    const int PAD = 32;
     const int SH = L - b;
     const int S = 1 << SH;
     const int NA = 1 << b;
-    const int T = D + 2 * PAD;
     const int nbits = D * b;
-    const int cbn = code_bytes(b);
 
-    std::memset(code, 0, static_cast<size_t>(cbn));
+    std::memset(code, 0, static_cast<size_t>(code_bytes(b)));
 
-    std::vector<float> cost(static_cast<size_t>(T) * static_cast<size_t>(S), 0.0f);
-    std::vector<int32_t> bp(static_cast<size_t>(T) * static_cast<size_t>(S), -1);
+    std::vector<float> cur(static_cast<size_t>(S), 0.0f), nxt(static_cast<size_t>(S));
+    std::vector<int> bp(static_cast<size_t>(D) * static_cast<size_t>(S), 0);   // predecessor state, [step][state]
 
-    for (int s = 1; s < T; ++s) {
-        const float* cur = cost.data() + static_cast<size_t>(s - 1) * static_cast<size_t>(S);
-        float* nxt = cost.data() + static_cast<size_t>(s) * static_cast<size_t>(S);
-        int32_t* nbp = bp.data() + static_cast<size_t>(s) * static_cast<size_t>(S);
-
-        int t = s - PAD;
-        int d = t % D;
-        if (d < 0) d += D;
-        const float zd = z[d];
-
-        for (int ns = 0; ns < S; ++ns) { nxt[ns] = 1e30f; nbp[ns] = -1; }
-
+    auto step = [&](int i, float zd) {
+        for (int ns = 0; ns < S; ++ns) nxt[ns] = 1e30f;
         for (int ps = 0; ps < S; ++ps) {
-            const float c0 = cur[ps];
             for (int a = 0; a < NA; ++a) {
                 const int w = ps | (a << SH);
                 const float diff = zd - cb[w];
-                const float nc = c0 + diff * diff;
+                const float nc = cur[ps] + diff * diff;
                 const int ns = w >> b;
-                if (nc < nxt[ns]) { nxt[ns] = nc; nbp[ns] = w; }
+                if (nc < nxt[ns]) { nxt[ns] = nc; bp[static_cast<size_t>(i) * S + ns] = ps; }
             }
         }
-    }
+        cur.swap(nxt);
+    };
 
-    const float* last = cost.data() + static_cast<size_t>(T - 1) * static_cast<size_t>(S);
+    // pass 1: values -PAD .. PAD-1 (circular)
+    for (int i = 0; i < 2 * PAD; ++i) step(i, z[(i - PAD + D) % D]);
     int st = 0;
-    float bc = last[0];
     for (int s = 1; s < S; ++s) {
-        if (last[s] < bc) { bc = last[s]; st = s; }
+        if (cur[s] < cur[st]) st = s;
     }
+    for (int i = 2 * PAD - 1; i >= PAD; --i) st = bp[static_cast<size_t>(i) * S + st];
+    const int seam = st;
 
-    for (int s = T - 1; s >= 1; --s) {
-        const int w = bp[static_cast<size_t>(s) * static_cast<size_t>(S) + st];
-        const int a = w >> SH;
-        const int ps = w & (S - 1);
-        const int t = s - PAD;
-        if (t >= 0 && t < D) {
-            const int base = b * t + SH;
-            for (int j = 0; j < b; ++j) {
-                if ((a >> j) & 1) {
-                    int p = (base + j) % nbits;
-                    code[p >> 3] = static_cast<uint8_t>(
-                        code[p >> 3] | static_cast<uint8_t>(1u << (p & 7)));
-                }
+    // pass 2: values 0 .. D-1, from the seam state back to it
+    for (int s = 0; s < S; ++s) cur[s] = (s == seam) ? 0.0f : 1e30f;
+    for (int t = 0; t < D; ++t) step(t, z[t]);
+    for (int t = D - 1; t >= 0; --t) {
+        const int a = st >> (L - 2 * b);
+        const int base = b * t + SH;
+        for (int j = 0; j < b; ++j) {
+            if ((a >> j) & 1) {
+                const int p = (base + j) % nbits;
+                code[p >> 3] = static_cast<uint8_t>(code[p >> 3] | static_cast<uint8_t>(1u << (p & 7)));
             }
         }
-        st = ps;
+        st = bp[static_cast<size_t>(t) * S + st];
     }
 }
 
