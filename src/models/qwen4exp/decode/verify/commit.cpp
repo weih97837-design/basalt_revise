@@ -127,13 +127,14 @@ bool Verifier::capture_commit(std::string& err) {
             qa.rope_pos = pos_ + MT * g.n_head; qa.rope_stride = (int) g.n_head_kv;
             // the stage's QSA runs (--loop: every step's, in launches of kQsaCommitMaxLayers)
             const basalt::kernels::LoopPlan& lp = basalt::kernels::loop_plan();
-            const int64_t i0 = lp.on() ? 0 : lb_, i1 = lp.on() ? lp.steps() : le_;
+            const bool per_step = lp.on() && !g.loop_shared_kv;   // a shared loop commits each layer's state once
+            const int64_t i0 = per_step ? 0 : lb_, i1 = per_step ? lp.steps() : le_;
             int64_t done = 0;   // the runs already committed by an earlier launch
             for (int64_t i = i0; i < i1 && ok; ++i) {
-                const int64_t l = lp.on() ? lp.step_layer(i) : i;
+                const int64_t l = per_step ? lp.step_layer(i) : i;
                 if (!is_qsa_layer(g, l)) continue;
                 if (qa.n_layers >= kQsaCommitMaxLayers) {
-                    if (!lp.on()) { ok = false; break; }
+                    if (!per_step) { ok = false; break; }
                     native_qsa_indexer_commit_layers(qa, s, rope_scaling(), cm_);
                     done += qa.n_layers;
                     qa.n_layers = 0;

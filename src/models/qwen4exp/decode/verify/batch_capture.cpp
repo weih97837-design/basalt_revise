@@ -114,12 +114,13 @@ bool Verifier::capture_commit_batch(int R, std::string& err) {
             qc.rope_pos = pos_ + MT * g.n_head; qc.rope_stride = (int) g.n_head_kv;   // the window's rows, as its appends rotated them
             // (--loop: every step's run, its layer's weights and its own state, in launches of kQsaCommitMaxLayers)
             const basalt::kernels::LoopPlan& lp = basalt::kernels::loop_plan();
-            const int64_t i0 = lp.on() ? 0 : lb_, i1 = lp.on() ? lp.steps() : le_;
+            const bool per_step = lp.on() && !g.loop_shared_kv;   // a shared loop commits each layer's state once
+            const int64_t i0 = per_step ? 0 : lb_, i1 = per_step ? lp.steps() : le_;
             for (int64_t i = i0; i < i1 && ok; ++i) {
-                const int64_t l = lp.on() ? lp.step_layer(i) : i;
+                const int64_t l = per_step ? lp.step_layer(i) : i;
                 if (!is_qsa_layer(g, l)) continue;
                 if (qc.n_layers >= kQsaCommitMaxLayers) {
-                    if (!lp.on()) { ok = false; break; }
+                    if (!per_step) { ok = false; break; }
                     native_qsa_indexer_commit_seg(qc, s, rope_scaling(), cs_);
                     qc.n_layers = 0;
                 }

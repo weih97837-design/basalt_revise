@@ -83,8 +83,16 @@ struct ModelGeometry {
     int64_t n_steps() const { return n_layers + loop_extra; }
     /// `layer % qsa_interval == qsa_interval - 1` is full attention.  Derived, not a second list.  Counted over the
     /// runs: these are the counts of the per-sequence states.
-    int64_t n_qsa_layers() const { return n_steps() / qsa_interval; }
-    int64_t n_gdn_layers() const { return n_steps() - n_qsa_layers(); }
+    int64_t n_qsa_layers() const { return qsa_states_below(n_steps()); }
+    int64_t n_gdn_layers() const { return n_steps() - n_steps() / qsa_interval; }
+    /// --loop-kv shared: a later pass of the band reads the QSA state (K/V and indexer keys) its layer's first run
+    /// writes, so there is one QSA state a layer, and the GDN rows alone are counted over the steps.
+    bool loop_shared_kv = false;
+    /// The QSA states of the runs below step `b`.
+    int64_t qsa_states_below(int64_t b) const {
+        const int64_t i = qsa_interval > 1 ? qsa_interval : 1;
+        return loop_shared_kv && b > n_layers ? n_layers / i : b / i;
+    }
 };
 
 /// True for the full-attention layers.  the model definition gives this twice over - `full_attention_interval

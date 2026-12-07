@@ -1,47 +1,38 @@
-# Looped prototype: test checklist (branch `looped/proto`)
+# Looped prototype: test checklist (branch `loop/shared-kv`)
 
 Sidecar: `sliderforthewin/Looped-Qwen4-35B-A3B`, `ckpt_best_alesha_v3.safetensors`.
-Put its `.json` next to the `.safetensors`. Base model: the usual Qwen4-35B-A3B; it does not change.
+Put its `.json` next to the `.safetensors`. The base model pack does not change, and the sidecar is used as it is.
+
+New in this branch: `--loop-kv shared|pass`.
+- `shared` (default): passes 2 and 3 read the K/V that pass 1 wrote. KV memory is that of a run without a loop.
+- `pass`: every pass keeps its own K/V (how the sidecar was trained; about 1.8x the KV memory at 3 passes).
 
 Report every step: the command, the result, and the log lines that start with `loop` or have a warning or an error.
 
-## 0. Build
-- Build `looped/proto` the usual way. Look for any warning in `loop.cu`.
+## 0. Common arguments
+`--kv nvfp4 --max-running 8 --max-context 262144 --vram-reserve-mib 256 --ple-io ram --drafter dflash2`
+The four setups below: **N** no `--loop`; **S3** `--loop F` (shared, 3 passes); **S2** `--loop F --loop-passes 2`;
+**P3** `--loop F --loop-kv pass`.
 
 ## 1. Start
-- `basalt serve <usual args> --loop <path>.safetensors`
-- Expected: one info line about the loop (band 12..27, 3 passes) and a warning that the conversation caches are off.
-- Each of these must refuse with a clear error, not crash:
-  - `--loop` with two GPUs.
-  - `--loop` with a cvec.
-  - A sidecar that has a non-zero LoRA. You can skip this one.
+- Each of S3, S2, P3 prints one `loop:` line that names the K/V mode, and a warning that conversation caches are off.
+- Report VRAM after load and the KV / context capacity the log prints for N, S3, S2, P3.
 
-## 2. Correctness, one stream (greedy, temperature 0)
-- `--loop-passes 1` should match a run without `--loop`, token for token, on 3 prompts (code, math, Chinese). If it differs, report the first token where it does.
-- `--loop-passes 3` (the default) should give fluent output that differs a little from passes 1. Garbage, repeats or NaN is a bug.
-- With `--loop-passes 3`, compare DFlash/MTP on and off. The output must be the same. Report the acceptance rate for both.
+## 2. Correctness (temperature 0). Do this before quality and speed
+- `--loop F --loop-passes 1` must match N token for token (3 prompts: code, math, Chinese).
+- S3 and P3: output is fluent. Garbage, repeats or NaN is a bug.
+- S3: the same output with `--spec 0` and with the drafter default. Report acceptance.
+- S3: 4 and 8 concurrent requests; each stream equals its solo S3 run.
+- S3: one prompt of 32k tokens or more, with `--prefill 1024` and with the default chunk: same output.
+- S3: 8 concurrent with the 32k prompt among short ones (the prompt is read between decode windows).
 
-## 3. Correctness, batch
-- 4 and then 8 concurrent requests, greedy, each with a different prompt.
-- Each stream must equal its solo run from step 2 (passes 3).
-- Mix in 1 long prompt (32k or more) with short ones.
+## 3. Quality
+- 20 or more fixed prompts with checkable answers (math, code that is run against tests, Chinese reasoning),
+  temperature 0, the same prompts for N, S3, S2, P3. Report correct / total per setup and attach the outputs.
 
-## 4. Speed and VRAM
-For each of these, report decode tok/s per stream, total tok/s, and prefill tok/s:
-- No loop: 1, 4 and 8 streams.
-- `--loop-passes 3`: 1, 4 and 8 streams.
-- `--loop-passes 2`: 1 and 8 streams.
+## 4. Speed
+- N, S3, S2, P3: decode tok/s per stream and in total at 1 and 8 streams, and prefill tok/s.
 
-Also report VRAM after load, and the KV/context capacity the log prints, with and without the loop.
-
-## 5. Expert pinning and queueing
-- With `--loop`, the log must not show experts being evicted or moved to RAM.
-- Fill KV with many long requests, more than fit. The extra requests must wait and then run. None may fail or crash.
-- A single request that is larger than all of KV must be refused with an error.
-
-## 6. PDL capture diagnostic
-- This applies with and without the loop. If the warning "capture was invalidated in <step> of layer N" appears, copy the whole line.
-- Also say whether pre1 showed the old PDL 1-token window warning.
-
-## 7. Quality (optional)
-- Run a few hard reasoning or coding prompts, comparing passes 3 with no loop. Note which side is better.
+## 5. Limits
+- With `--loop`, the log must not show experts evicted or moved to RAM.
+- Fill KV with more long requests than fit: the extra ones wait and then run; none fails or crashes.

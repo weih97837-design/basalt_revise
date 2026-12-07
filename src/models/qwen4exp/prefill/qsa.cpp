@@ -7,6 +7,7 @@
 #include "basalt/models/qwen4exp/kernels/kv_stream.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_q4.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_k8v5.hpp"
+#include "basalt/models/qwen4exp/kernels/loop.hpp"
 #include "basalt/models/qwen4exp/decode/layer.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa_decode_attn.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa_prompt_attn.hpp"
@@ -29,7 +30,13 @@ using namespace detail;
 
 bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
     // ======================= QSA =======================
-    const core::QsaState& st = ss.qsa_states[qsa_index];
+    // --loop-kv shared: one state a layer; a later pass of the band computes its queries only and reads what the first
+    // run appended for this chunk
+    const basalt::kernels::LoopPlan& lp = basalt::kernels::loop_plan();
+    const bool shared = lp.on() && g.loop_shared_kv;
+    const bool own = !(shared && lp.step_pass(step) > 0);
+    const int64_t qi = shared ? v.layer() / g.qsa_interval : qsa_index;
+    const core::QsaState& st = ss.qsa_states[qi];
     const core::WeightRef *wq = need(v, "attn_q.weight", err), *wk = need(v, "attn_k.weight", err),
                           *wv = need(v, "attn_v.weight", err), *wo = need(v, "attn_output.weight", err),
                           *wik = need(v, "indexer.k_proj.weight", err),
@@ -44,7 +51,18 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
         return bf16_proj(m.gemm, wik, m.mixed_bf, m.idx_raw, T, v.name("indexer.k_proj.weight"), err) &&
                bf16_proj(m.gemm, wiq, m.mixed_bf, m.q_idx, T, v.name("indexer.q_proj.weight"), err);
     };
-    if (m.qsa_bf16) {
+    if (!own) {
+        if (m.qsa_bf16
+                ? !dense_proj(m.gemm, g.native_dense, v, m.mixed_h, T, {{"attn_q.weight", wq, m.Qfb}}, err,
+                              i8::Epilogue::StoreBF16) ||
+                      !(idx_i8 ? dense_proj(m.gemm, false, v, nullptr, T, {{"indexer.q_proj.weight", wiq, m.q_idx}}, err)
+                               : bf16_proj(m.gemm, wiq, m.mixed_bf, m.q_idx, T, v.name("indexer.q_proj.weight"), err))
+                : (idx_i8 ? !dense_proj(m.gemm, false, v, m.mixed_h, T,
+                                        {{"attn_q.weight", wq, m.Qf}, {"indexer.q_proj.weight", wiq, m.q_idx}}, err)
+                          : !dense_proj(m.gemm, g.native_dense, v, m.mixed_h, T, {{"attn_q.weight", wq, m.Qf}}, err) ||
+                                !bf16_proj(m.gemm, wiq, m.mixed_bf, m.q_idx, T, v.name("indexer.q_proj.weight"), err)))
+            return false;
+    } else if (m.qsa_bf16) {
         // q_full, K and V leave the product as BF16 rows; the indexer's two products reuse the plane the first one
         // filled and stay FP32 (their rows are small)
         if (!dense_proj(m.gemm, g.native_dense, v, m.mixed_h, T, {{"attn_q.weight", wq, m.Qfb}, {"attn_k.weight", wk, m.Kb},
@@ -75,10 +93,11 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
     if (staged) {
         basalt::kernels::kv_stage_from_host(pools_of(m.stage, m.ident_table), st.host,
                                             core::qsa_kv_format(st),
-                                            (p0 + s.page_size - 1) / s.page_size, s, m.cs);
+                                            (p0 + (own ? 0 : T) + s.page_size - 1) / s.page_size, s, m.cs);
     }
     const basalt::kernels::KvHostPools* host_w = &st.host;
-    if (m.qsa_bf16) {   // the default int8 / FP16 KV
+    if (!own) {
+    } else if (m.qsa_bf16) {   // the default int8 / FP16 KV
         kv_append(m.Kb, m.Vb, T, p0, st.page_table, s.page_size, st.kv_int8 ? nullptr : st.k_pool,
                   st.kv_int8 ? nullptr : st.v_pool, st.k_q, st.v_q, st.k_scale, st.v_scale, m.cs,
                   host_w, staged ? &m.stage : nullptr);
@@ -122,14 +141,14 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
     // the chunk's appends in three launches instead of one per token (the same end state:
     // the queries below read it only after the whole chunk is appended).
     try {
-        basalt::kernels::native_qsa_indexer_append_batch(m.idx_raw, T, p0, 0, (const float*) wikn->data,
+        if (own) basalt::kernels::native_qsa_indexer_append_batch(m.idx_raw, T, p0, 0, (const float*) wikn->data,
                                                          EPS, ib, s, st.max_cells,
                                                          basalt::kernels::rope_scaling(), m.cs);
     } catch (const std::exception& e) {
         // which state this ran on, so a call that names the wrong one says so: the layer, its QSA ordinal, the
         // session's layer range and cells, and the state's own cells.
         err = std::string("prefill indexer: layer ") + std::to_string(v.layer()) + " (state " +
-              std::to_string(qsa_index) + " of session [" + std::to_string(ss.layer_lo) + ", " +
+              std::to_string(qi) + " of session [" + std::to_string(ss.layer_lo) + ", " +
               std::to_string(ss.layer_hi) + ") cells " + std::to_string(ss.max_cells) + ", states " +
               std::to_string(ss.qsa_ord0) + " +" + std::to_string(ss.qsa_alloc) + ", state cells " +
               std::to_string(st.max_cells) + "): " + e.what();
@@ -235,7 +254,7 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
         cudaStreamSynchronize((cudaStream_t) m.cs);
         if (cudaMemcpy(ids.data(), m.sel_ids, ids.size() * sizeof(int32_t), cudaMemcpyDeviceToHost) == cudaSuccess) {
             if (FILE* f = std::fopen(dump, "ab")) {
-                const int64_t head[4] = {(int64_t) qsa_index, p0, (int64_t) T, (int64_t) m.cap};
+                const int64_t head[4] = {(int64_t) qi, p0, (int64_t) T, (int64_t) m.cap};
                 std::fwrite(head, sizeof head, 1, f);
                 std::fwrite(ids.data(), sizeof(int32_t), ids.size(), f);
                 std::fclose(f);

@@ -170,13 +170,15 @@ int model(Context& context) {
             return 2;
         }
         g.loop_extra = (int64_t) (lp.passes - 1) * (lp.core_end - lp.core_start);
+        g.loop_shared_kv = o.loop_shared_kv;
         if (o.conversation_cache_mib > 0 || o.conversation_cache_disk_mib > 0) {
             basalt::log::warn("basalt generate", "--loop: conversation caching is off (its snapshots do not hold the loop's states)");
             o.conversation_cache_mib = 0;
             o.conversation_cache_disk_mib = 0;
         }
-        basalt::log::info("basalt generate", "loop: layers [%d, %d) run %d times (%lld layer runs a token)", lp.core_start,
-                          lp.core_end, lp.passes, (long long) lp.steps());
+        basalt::log::info("basalt generate", "loop: layers [%d, %d) run %d times (%lld layer runs a token), K/V %s",
+                          lp.core_start, lp.core_end, lp.passes, (long long) lp.steps(),
+                          g.loop_shared_kv ? "shared with the first pass" : "per pass");
     }
     context.g = &g;
     context.K = &K;

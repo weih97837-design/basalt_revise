@@ -105,6 +105,11 @@ bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& co
     else if (a == "--mtp-max-t") o.mtp_max_t = std::max(0, std::atoi(args.next("--mtp-max-t")));
     else if (a == "--loop") o.loop_path = args.next("--loop");
     else if (a == "--loop-passes") o.loop_passes = std::max(0, std::atoi(args.next("--loop-passes")));
+    else if (a == "--loop-kv") {
+        const std::string kv = args.next("--loop-kv");
+        if (kv != "shared" && kv != "pass") { basalt::log::error("basalt", "--loop-kv: shared or pass"); { code = 2; return true; } }
+        o.loop_shared_kv = kv == "shared";
+    }
     else if (a == "--control-vector") o.cvec_files.push_back({args.next("--control-vector"), 1.0f});
     else if (a == "--control-vector-scaled") {
         // FILE:SCALE, comma-separated; the LAST colon splits

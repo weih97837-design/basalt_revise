@@ -123,7 +123,8 @@ bool Verifier::WindowRecorder::inputs() {
     {
         int64_t qi = 0, gi = 0;
         for (int64_t i = 0; i < n_steps; ++i) {
-            if (is_qsa_layer(g, lp.on() ? lp.step_layer(i) : i)) qsa_idx[(size_t) i] = qi++;
+            if (is_qsa_layer(g, lp.on() ? lp.step_layer(i) : i))
+                qsa_idx[(size_t) i] = lp.on() && g.loop_shared_kv ? lp.step_layer(i) / g.qsa_interval : qi++;
             else gdn_idx[(size_t) i] = gi++;
         }
     }

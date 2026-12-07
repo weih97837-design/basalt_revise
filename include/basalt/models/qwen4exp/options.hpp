@@ -148,6 +148,9 @@ struct Options : CommonOptions {
     /// --loop-passes N overrides the file's num_passes (0 = the file's).  Empty = off.
     std::string loop_path;
     int loop_passes = 0;
+    /// --loop-kv shared|pass: the band's later passes read their layer's first-pass K/V (shared: the KV of a model
+    /// without a loop), or every pass keeps its own (pass: what the sidecar was trained with).
+    bool loop_shared_kv = true;
     /// --serve: also keep a checkpoint every N freshly read prompt tokens (0 = only at the last turn boundary)
     int64_t prompt_cache_every = 16384;
 };

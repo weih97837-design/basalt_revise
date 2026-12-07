@@ -222,7 +222,8 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
                 const QsaState& st0 = ss.qsa_states[qsa_idx[(size_t) step]];
                 h.next_early = st0.kv_int8 && !st0.kv_rot && !st0.kv_hybrid && !st0.kv_q4 &&
                                qsa_dec_fused_supported(s) &&
-                               v_.qs_[0] != nullptr;
+                               v_.qs_[0] != nullptr &&
+                               !(g.loop_shared_kv && basalt::kernels::loop_plan().step_pass(step) > 0);
             }
             h.pf[0] = wn[1]->data; h.pf_bytes[0] = (size_t) HC * N * sizeof(float);
             hc_pf_next(h, wd[1], wu[1]);
