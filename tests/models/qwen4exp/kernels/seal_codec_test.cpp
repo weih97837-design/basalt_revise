@@ -1,0 +1,184 @@
+// tests/models/qwen4exp/kernels/seal_codec_test.cpp
+#include "basalt/models/qwen4exp/kernels/seal_codec.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <random>
+#include <vector>
+
+using namespace basalt::kernels::seal;
+
+static int g_fail = 0;
+
+#define CHECK(cond, msg)                                                              \
+  do {                                                                                \
+    if (!(cond)) {                                                                    \
+      std::printf("FAIL: %s (line %d)\n", (msg), __LINE__);                           \
+      ++g_fail;                                                                       \
+    }                                                                                 \
+  } while (0)
+
+static void test_codebook() {
+  float cb[CODEBOOK];
+  build_codebook(cb);
+  std::vector<float> sorted(cb, cb + CODEBOOK);
+  std::sort(sorted.begin(), sorted.end());
+  int distinct = 1;
+  for (int i = 1; i < CODEBOOK; ++i)
+    if (sorted[i] != sorted[i - 1]) ++distinct;
+  CHECK(distinct == 127, "codebook has 127 distinct values");
+  double mean = 0.0;
+  for (int i = 0; i < CODEBOOK; ++i) mean += cb[i];
+  mean /= CODEBOOK;
+  CHECK(std::fabs(mean) < 1e-9, "codebook mean is zero");
+  double var = 0.0;
+  for (int i = 0; i < CODEBOOK; ++i) { double d = cb[i] - mean; var += d * d; }
+  var /= CODEBOOK;
+  CHECK(std::fabs(std::sqrt(var) - 2.000764) < 1e-4, "codebook std is 2.000764");
+  CHECK(*std::max_element(cb, cb + CODEBOOK) == 6.75f, "codebook max is 6.75");
+  CHECK(*std::min_element(cb, cb + CODEBOOK) == -6.75f, "codebook min is -6.75");
+}
+
+static void test_rotation() {
+  int8_t s[D];
+  make_signs(s);
+  int np = 0, nn = 0;
+  for (int i = 0; i < D; ++i) { if (s[i] > 0) ++np; else if (s[i] < 0) ++nn; }
+  CHECK(np == D / 2 && nn == D / 2, "signs are half +1 and half -1");
+  std::mt19937 rng(1234);
+  std::normal_distribution<float> nd(0.0f, 1.0f);
+  for (int t = 0; t < 8; ++t) {
+    float x[D], keep[D];
+    for (int d = 0; d < D; ++d) x[d] = nd(rng);
+    std::memcpy(keep, x, sizeof(keep));
+    double n0 = 0.0, n1 = 0.0;
+    for (int d = 0; d < D; ++d) n0 += double(x[d]) * x[d];
+    rotate(x, s);
+    for (int d = 0; d < D; ++d) n1 += double(x[d]) * x[d];
+    CHECK(std::fabs(n1 - n0) <= 1e-5 * (n0 + 1.0), "rotate preserves the L2 norm");
+    unrotate(x, s);
+    double err = 0.0;
+    for (int d = 0; d < D; ++d) err = std::max(err, std::fabs(x[d] - keep[d]));
+    CHECK(err < 1e-4, "unrotate(rotate(x)) returns x");
+  }
+}
+
+static void test_bf16() {
+  const float vals[4] = {0.0f, 1.0f, -2.5f, 6.75f};
+  for (int i = 0; i < 4; ++i)
+    CHECK(from_bf16(to_bf16(vals[i])) == vals[i], "bf16 round trip is exact");
+}
+
+static void test_window() {
+  for (int b : {2, 3, 4}) {
+    const int N = D * b;
+    const int ps[5] = {0, 1, N / 2, N - 2, N - 1};
+    for (int k = 0; k < 5; ++k) {
+      const int p = ps[k];
+      uint8_t code[128];
+      std::memset(code, 0, sizeof(code));
+      code[p / 8] |= static_cast<uint8_t>(1u << (p % 8));
+      int count = 0;
+      bool bad = false;
+      for (int d = 0; d < D && !bad; ++d) {
+        uint32_t expect = 0;
+        for (int j = 0; j < L; ++j)
+          if ((b * d + j) % N == p) expect |= (1u << j);
+        uint32_t got = window(code, d, b);
+        if (got != expect) bad = true;
+        if (expect != 0) ++count;
+      }
+      CHECK(!bad, "window places a single set bit correctly");
+      CHECK(count >= 1 && count <= L, "set bit is seen by at most L windows");
+    }
+  }
+}
+
+static void test_encoder() {
+  float cb[CODEBOOK];
+  build_codebook(cb);
+  std::mt19937 rng(20240517u);
+  std::normal_distribution<double> nd(0.0, 2.0);
+  const int bs[3] = {2, 3, 4};
+  double mse[3];
+  for (int k = 0; k < 3; ++k) {
+    const int b = bs[k];
+    std::vector<uint8_t> code(code_bytes(b));
+    double acc = 0.0;
+    for (int t = 0; t < 200; ++t) {
+      float z[D];
+      for (int d = 0; d < D; ++d) z[d] = static_cast<float>(nd(rng));
+      encode_row(z, b, cb, code.data());
+      for (int d = 0; d < D; ++d) {
+        double e = double(z[d]) - cb[window(code.data(), d, b)];
+        acc += e * e;
+      }
+    }
+    mse[k] = acc / (200.0 * D) / 4.0;
+    std::printf("encoder b=%d: mse/4 = %.6f\n", b, mse[k]);
+  }
+  CHECK(mse[0] < 0.10, "b=2 mse/4 below 0.10");
+  CHECK(mse[1] < 0.03, "b=3 mse/4 below 0.03");
+  CHECK(mse[2] < 0.008, "b=4 mse/4 below 0.008");
+  CHECK(mse[0] > mse[1] && mse[1] > mse[2], "mse decreases as b grows");
+}
+
+static void test_block() {
+  CHECK(block_bytes(2) == 1200, "block_bytes(2) == 1200");
+  float cb[CODEBOOK];
+  build_codebook(cb);
+  std::mt19937 rng(777);
+  std::normal_distribution<float> nd(0.0f, 1.0f);
+  for (int b : {2, 4}) {
+    std::vector<float> off(D);
+    for (int d = 0; d < D; ++d) off[d] = nd(rng);
+    std::vector<float> x(BLOCK * D);
+    for (int t = 0; t < BLOCK; ++t)
+      for (int d = 0; d < D; ++d) x[t * D + d] = off[d] + 3.0f * nd(rng);
+    const int nb = block_bytes(b);
+    std::vector<uint8_t> buf(nb + 64, 0xA5);
+    encode_block(x.data(), b, cb, buf.data());
+    bool overrun = false;
+    for (int i = nb; i < nb + 64; ++i)
+      if (buf[i] != 0xA5) overrun = true;
+    CHECK(!overrun, "encode_block writes nothing past block_bytes(b)");
+    std::vector<float> y(BLOCK * D, 0.0f);
+    decode_block(buf.data(), b, cb, y.data());
+    double num = 0.0, den = 0.0;
+    for (int i = 0; i < BLOCK * D; ++i) {
+      double e = double(x[i]) - y[i];
+      num += e * e;
+      den += double(x[i]) * x[i];
+    }
+    std::printf("block b=%d: rel err = %.6f\n", b, num / den);
+    CHECK(num / den < (b == 2 ? 0.12 : 0.01), "block round trip relative error");
+    int mism = 0;
+    for (int t = 0; t < BLOCK; ++t)
+      for (int d = 0; d < D; ++d) {
+        float v = decode_value(buf.data(), b, cb, t, d);
+        uint32_t a = 0, c = 0;
+        std::memcpy(&a, &v, 4);
+        std::memcpy(&c, &y[t * D + d], 4);
+        if (a != c) ++mism;
+      }
+    CHECK(mism == 0, "decode_value matches decode_block bit for bit");
+  }
+}
+
+int main() {
+  test_codebook();
+  test_rotation();
+  test_bf16();
+  test_window();
+  test_encoder();
+  test_block();
+  if (g_fail != 0) {
+    std::printf("%d failure(s)\n", g_fail);
+    return 1;
+  }
+  std::printf("PASS\n");
+  return 0;
+}
