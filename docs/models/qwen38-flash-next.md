@@ -72,10 +72,10 @@ and prose least.
 
 ## Parallel slots
 
-Slots come from the elastic KV: it serves several requests at once with no setting, up to its most slots, and `--max-running N` caps them
-([running](../running.md#concurrent-requests)). A start whose KV is not elastic (a layer split,
-`--kv-resident`, `--vram-elastic`, a context the elastic base covers) runs one slot, and `--max-running N` gives it N, each holding
-the whole context. Every `--kv` format serves its slots: `fp16` (resident), `int8`, `k8v5` and `nvfp4` (resident) run the slots' rows
+Slots come from the elastic KV: one request runs at a time unless `--max-running N` asks for up to 64
+([running](../running.md#concurrent-requests)), and the batch windows are sized for N slots, so more slots leave a smaller
+expert cache. A start whose KV is not elastic (a layer split, `--kv-resident`, `--vram-elastic`, a context the elastic base
+covers) gives each of its N slots the whole context. Every `--kv` format serves its slots: `fp16` (resident), `int8`, `k8v5` and `nvfp4` (resident) run the slots' rows
 in shared windows (`nvfp4` appends each row's rotated cells into its own slot's pools in the fused prelude and reads them with the
 single-stream window's mode-6 chunks, so a row's bits are its solo window's). `q4_0` and `k8v4` have no shared-window attention kernel
 yet, so their slots take turns on the single-stream window (about a tenth below one stream's speed in total, not a gain from more
