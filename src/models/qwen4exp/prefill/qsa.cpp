@@ -1,3 +1,4 @@
+#include "basalt/models/qwen4exp/kernels/kv_seal.hpp"
 #include "run.hpp"
 #include "basalt/models/qwen4exp/prefill/prefill.hpp"
 #include "basalt/models/qwen4exp/decode/mtp.hpp"
@@ -71,8 +72,12 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
     }
     // KV streaming: this layer's cells [0, p0) come in from the host copy to the staging pool, and the
     // chunk's cells go to the host copy, the staging pool, and the VRAM slots of resident blocks
-    const bool staged = st.kv_mode == 1;
-    if (staged) {
+    // sealed K/V (kv_seal.hpp) reads a staged FP16 copy of the layer the same way: the sink, the ring and the decoded store
+    const bool sealed = st.kv_mode == 3;
+    const bool staged = st.kv_mode == 1 || sealed;
+    if (sealed) {
+        basalt::kernels::kv_seal_stage(m.stage, st.host, p0, s, m.cs);
+    } else if (staged) {
         basalt::kernels::kv_stage_from_host(pools_of(m.stage, m.ident_table), st.host,
                                             core::qsa_kv_format(st),
                                             (p0 + s.page_size - 1) / s.page_size, s, m.cs);
@@ -281,6 +286,11 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
         if (st.kv_rot || st.kv_hybrid) basalt::kernels::fwht256_inplace_cuda(m.attn, T * NH, m.cs);
         gate_attn(m.attn, m.Qf, m.attn_h, T, m.cs);
     }
+    // the chunk's blocks that are far enough behind into the store, before the next layer takes the stage
+    if (sealed)
+        basalt::kernels::kv_seal_prefill(st.host, m.stage, p0 + T, s, m.stage.store,
+                                         detail::kSealPrefillUnits * basalt::kernels::kv_seal_scratch_bytes(s, st.seal_bits, 1),
+                                         m.cs);
     // the o-projection: from the plane the attention filled (rows_i8), else from its FP16 rows
     if (!dense_proj(m.gemm, g.native_dense, v, rows_i8 ? nullptr : m.attn_h, T, {{"attn_output.weight", wo, m.bo}}, err,
                     i8::Epilogue::StoreBF16))

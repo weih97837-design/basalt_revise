@@ -1,3 +1,4 @@
+#include "basalt/models/qwen4exp/kernels/kv_seal.hpp"
 #include "state.hpp"
 #include "layout.hpp"
 #include "basalt/prefill/i8_gemm.hpp"
@@ -55,11 +56,14 @@ bool fused_ring() {
     return all;
 }
 
-// the staging pool of a streamed session: every page of one layer (same sequence in init and bytes_needed)
+// the staging pool of a streamed or sealed session: every page of one layer (same sequence in init and bytes_needed).
+// Sealed (--kv c2b|c3b|c4b): rotated FP16, and `st.store` is the prompt path's seal scratch, kSealPrefillUnits units
 void take_stage(Alloc& o, const core::SessionState& ss, const basalt::kernels::QsaShapes& s,
                 basalt::kernels::KvHostPools& st, bool& ok) {
     const core::QsaState& q0 = ss.qsa_states[ss.qsa_primary()];
-    if (q0.kv_mode != 1) return;
+    if (q0.kv_mode != 1 && q0.kv_mode != 3) return;
+    if (q0.kv_mode == 3)
+        st.store = o.take<uint8_t>(kSealPrefillUnits * basalt::kernels::kv_seal_scratch_bytes(s, q0.seal_bits, 1), ok);
     const size_t rows = (size_t) q0.n_pages * s.n_head_kv * s.page_size;
     if (q0.kv_k8v5) {
         st.k_q80 = o.take<uint8_t>(rows * basalt::kernels::kv_k8v5_key_bytes_per_head((int) s.head_dim), ok);

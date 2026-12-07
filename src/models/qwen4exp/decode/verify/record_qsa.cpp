@@ -8,6 +8,7 @@
 #include "basalt/kernels/elementwise.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_q4.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_k8v5.hpp"
+#include "basalt/models/qwen4exp/kernels/kv_seal.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_q8.hpp"
 #include "basalt/kernels/native_mmvq.hpp"
 #include "basalt/models/qwen4exp/kernels/native_qsa.hpp"
@@ -55,8 +56,11 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
     // a resident NVFP4 batch window: the fused q4 prelude below over the segments (each row's pools from its slot),
     // then the segment attention; init_slots admits no other 4-bit cache
     const bool fp4_batch = v_.batch_rec_ && st.kv_q4 && st.kv_fp4;
-    const bool fused_pre = (((st.kv_int8 || fp16_batch) && !st.kv_rot && !st.kv_hybrid && !st.kv_q4) || k8v5_batch) &&
-                           qsa_dec_fused_supported(s);
+    // C2B/C3B/C4B (kv_seal.hpp): the FP16 append of the prelude rotates K and V into the sink and ring
+    const bool sealed = st.seal_bits != 0;
+    const bool fused_pre =
+        (((st.kv_int8 || fp16_batch) && !st.kv_rot && !st.kv_hybrid && !st.kv_q4) || k8v5_batch || sealed) &&
+        qsa_dec_fused_supported(s);
     // --kv q4_0 in the same prelude: the rotation and the Q4_0 pack live in that launch, so the layer stops paying
     // the per-token norm/rope, two FWHT launches, T appends and T indexer appends. Mode 0 only; a streamed q4_0
     // cache keeps the per-token path, which writes the host copy.
@@ -93,7 +97,7 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
         qp.q_full = v_.qfull_; qp.qcur = v_.qcur_; qp.pos_q = v_.pos_;
         qp.q_norm = (const float*) wqn->data; qp.q_idx = v_.qidx_; qp.pos_i = pos_i;
         qp.idx_q_norm = (const float*) wiqn->data; qp.eps = EPS;
-        qp.rot = fused_q4 || k8v5_batch;   // q4_0 and k8v5 store rotated keys, so the query rotates with them
+        qp.rot = fused_q4 || k8v5_batch || sealed;   // q4_0, k8v5 and the sealed formats store rotated keys, so the query rotates with them
         return qp;
     };
     // K, V and the indexer key/query each on a branch of their own, beside the query (one row: the
@@ -316,11 +320,11 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
         stamp(l, 12);
         if (st.kv_k8v5) {
             qsa_decode_attn_seg_k8v5(v_.qcur_, seg_tab, v_.sel_, v_.step_, v_.cap_, s, v_.attn_scratch_, v_.attn_, n, cs);
-        } else if (fp4_batch) {
-            // the solo path's chunks (qsa_dec_attn mode 6) without the gate: the output is rotated back and gated below
+        } else if (fp4_batch || sealed) {
+            // the solo path's chunks (qsa_dec_attn modes 6 and 7) without the gate: the output is rotated back and gated below
             chunk_attn = true;
-            qsa_dec_attn_seg(v_.qcur_, seg_tab, QsaSegKv::Nvfp4, v_.sel_, v_.step_, v_.cap_, s, v_.attn_scratch_, v_.attn_,
-                             n, cs);
+            qsa_dec_attn_seg(v_.qcur_, seg_tab, sealed ? QsaSegKv::Seal : QsaSegKv::Nvfp4, v_.sel_, v_.step_, v_.cap_, s,
+                             v_.attn_scratch_, v_.attn_, n, cs);
         } else {
             gated_merge = true;
             attn_q8 = true;
@@ -347,7 +351,7 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
     // cannot gate: the merge reads the attention output in the rotated domain, and the gate is a function of the
     // un-rotated one. It takes the same chunks and the caller gates after the rotation.
     gated_merge = !st.kv_rot && !st.kv_hybrid && qsa_dec_attn_supported(pools, s);
-    chunk_attn = gated_merge || (fused_q4 && qsa_dec_attn_supported(pools, s));
+    chunk_attn = gated_merge || ((fused_q4 || sealed) && qsa_dec_attn_supported(pools, s));
     attn_q8 = gated_merge;
     PdlScope pa(pdl);   // the chunks after the top-k, the merge after them
     if (chunk_attn)
@@ -360,6 +364,15 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
                           s, v_.attn_scratch_, v_.attn_, n, cs);
     }
     stamp(l, 13);
+    // a seal step takes one 16-cell block of a sequence, so a window of more rows takes several (the others are empty)
+    for (int r = 0; sealed && r < (n + 15) / 16; ++r) {
+        if (v_.batch_rec_) {
+            const QsaSegTable segs{v_.d_qslots_[(size_t) qi], v_.d_qrows_, v_.d_qsegs_, (int) n, (int) v_.slots_.size()};
+            kv_seal_step_seg(segs, st.host, v_.step_, s, v_.seal_scratch_b_, cs);
+        } else {
+            kv_seal_step(st.host, v_.step_ + (size_t) (n - 1) * kStepCount, s, st.seal_scratch, cs);
+        }
+    }
     if (st.kv_rot || st.kv_hybrid) fwht256_inplace_cuda(v_.attn_, (int64_t) n * NH, cs);   // back: H^-1 = H
     if (qhalf && !chunk_attn) cudaStreamWaitEvent(cs, v_.qev_[1], 0);
     if (gated_merge) {}   // the merge wrote attn32_

@@ -286,17 +286,19 @@ __device__ __forceinline__ void kv_post_dev(const QsaDecKvPost& a, int n, int n_
                           a.host.v_scale, sums);
         } else {
             // qsa.cu's kv_append_kernel, per row: [page][kv_head][page_size][head_dim]
-            kp[d] = y;
+            float kv[] = {y, v};
+            if (a.host.seal_bits != 0) fwht_row(kv, row, d);   // a sealed cache holds rotated K and V
+            kp[d] = kv[0];
             const long long page = (long long) __ldg(a.page_table + pos / page_size);
             if (page >= 0) {
                 const long long rowp = (page * n_kv + h) * page_size + (pos % page_size);
-                a.k_pool[rowp * HD + d] = f16_from_f32(y);
-                a.v_pool[rowp * HD + d] = f16_from_f32(v);
+                a.k_pool[rowp * HD + d] = f16_from_f32(kv[0]);
+                a.v_pool[rowp * HD + d] = f16_from_f32(kv[1]);
             }
             if (a.host.k_pool != nullptr) {
                 const long long rowp = (a.host.dense_block(pos / page_size) * n_kv + h) * page_size + (pos % page_size);
-                a.host.k_pool[rowp * HD + d] = f16_from_f32(y);
-                a.host.v_pool[rowp * HD + d] = f16_from_f32(v);
+                a.host.k_pool[rowp * HD + d] = f16_from_f32(kv[0]);
+                a.host.v_pool[rowp * HD + d] = f16_from_f32(kv[1]);
             }
         }
         return;

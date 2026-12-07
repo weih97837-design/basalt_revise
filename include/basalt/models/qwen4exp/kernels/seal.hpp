@@ -4,7 +4,7 @@
 
 namespace basalt::kernels {
 
-// x: n_blocks * 16 rows of 256 floats, not rotated. out: n_blocks * seal::block_bytes(b).
+// x: n_blocks * 16 rows of 256 floats; `signs` rotates them first, null: they are rotated already. out: n_blocks * seal::block_bytes(b).
 // `gates` (optional, device): block i is encoded only while gates[i / blocks_per_gate] != 0, so a captured graph
 // can carry the launch and pay for it only when there is a block to seal.
 void seal_encode_blocks(const float* x, int n_blocks, int b, const float* cb, const int8_t* signs, uint8_t* out,

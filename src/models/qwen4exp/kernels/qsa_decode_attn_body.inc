@@ -98,10 +98,15 @@ __device__ __forceinline__ void load8_q51(const QsaAttnPools& p, long long row, 
     }
 }
 template <int KV_MODE>
-__device__ __forceinline__ void load8(const QsaAttnPools& p, bool value, long long row, int d0, float* out) {
+__device__ __forceinline__ void load8(const QsaAttnPools& p, bool value, long long row, int d0, float* out,
+                                      int n_kv_heads = 0, int page_size = 0) {
     if constexpr (KV_MODE == 0) load8_f16(p, value, row, d0, out);
     else if constexpr (KV_MODE == 1) load8_q8(p, value, row, d0, out);
     else if constexpr (KV_MODE == 4) load8_fp4(p, value, row, d0, out);
+    else if constexpr (KV_MODE == 8) {   // C2B/C3B/C4B
+        if (row & kSealedRow) seal_load<8>(p, value, row, n_kv_heads, page_size, d0, out);
+        else load8_f16(p, value, row, d0, out);
+    }
     else if constexpr (KV_MODE == 7) {
         if (value) load8_q51(p, row, d0, out);
         else load8_q80(p, row, d0, out);
@@ -148,7 +153,8 @@ __global__ void __launch_bounds__(THREADS) attn_chunk_kernel(const float* __rest
         long long r = -1;
         if (t < n_here) {
             const int cell = ids[c0 + t];
-            const long long page = (long long) p.page_table[cell / page_size];
+            const long long page = KV_MODE == 8 ? -1 : (long long) p.page_table[cell / page_size];
+            if constexpr (KV_MODE == 8) r = seal_row(p, cell, kvh, n_kv_heads, page_size);
             // a block the KV streaming could not make resident keeps page -1 (ctl[3]); its cells are masked
             // (score -FLT_MAX, weight 0) instead of being read from before the pool.
             if (page >= 0) r = (page * n_kv_heads + kvh) * page_size + (cell % page_size);
@@ -163,7 +169,7 @@ __global__ void __launch_bounds__(THREADS) attn_chunk_kernel(const float* __rest
             continue;
         }
         float k8[8];
-        load8<KV_MODE>(p, false, srow[c], lane * 8, k8);
+        load8<KV_MODE>(p, false, srow[c], lane * 8, k8, n_kv_heads, page_size);
 #pragma unroll
         for (int h = 0; h < G; ++h) {
             const float4 qa = *reinterpret_cast<const float4*>(&sq[h][lane * 8]);
@@ -194,7 +200,10 @@ __global__ void __launch_bounds__(THREADS) attn_chunk_kernel(const float* __rest
     for (int c = 0; c < n_here; ++c) {
         if (srow[c] < 0) continue;   // masked above, weight 0
         float v;
-        if constexpr (KV_MODE == 0) {
+        if constexpr (KV_MODE == 8) {
+            if (srow[c] & kSealedRow) seal_load<1>(p, true, srow[c], n_kv_heads, page_size, t, &v);
+            else v = __half2float(__ushort_as_half(p.v_pool[srow[c] * HD + t]));
+        } else if constexpr (KV_MODE == 0) {
             v = __half2float(__ushort_as_half(p.v_pool[srow[c] * HD + t]));
         } else if constexpr (KV_MODE == 1) {
             const float sc = __half2float(__ushort_as_half(p.v_scale[srow[c] * (HD / KV_Q8_GROUP) + t / KV_Q8_GROUP]));
@@ -275,7 +284,8 @@ void qsa_decode_attn_batch(const float* q, const QsaAttnPools& pools, const int3
         basalt::log::error("basalt", "qsa_decode_attn_batch: unsupported geometry or missing buffers");
         std::exit(1);
     }
-    const int kv_mode = pools.k_q80 != nullptr ? 7
+    const int kv_mode = pools.seal_bits != 0 ? 8
+                        : pools.k_q80 != nullptr ? 7
                         : pools.k_q4 != nullptr ? (pools.kv_fp4 ? 4 : 2)
                         : (pools.k_q != nullptr && pools.v_q4 != nullptr ? 3 : (pools.k_q != nullptr ? 1 : 0));
     const int n_chunks = (int) ((cap + CHUNK - 1) / CHUNK);
@@ -287,7 +297,10 @@ void qsa_decode_attn_batch(const float* q, const QsaAttnPools& pools, const int3
     const float scale = 1.0f / sqrtf((float) HD);
     const dim3 grid((unsigned) n_chunks, (unsigned) s.n_head_kv, (unsigned) n_q);
     cudaStream_t st = (cudaStream_t) stream;
-    if (kv_mode == 7)
+    if (kv_mode == 8)
+        ATTN_CHUNK(8)<<<grid, THREADS, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size,
+                                                        scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
+    else if (kv_mode == 7)
         ATTN_CHUNK(7)<<<grid, THREADS, 0, st>>>(q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size,
                                                         scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
     else if (kv_mode == 4)
@@ -355,7 +368,8 @@ void qsa_decode_attn_step(const float* q, const QsaAttnPools& pools, const int32
         basalt::log::error("basalt", "qsa_decode_attn: unsupported geometry or missing buffers");
         std::exit(1);
     }
-    const int kv_mode = pools.k_q80 != nullptr ? 7
+    const int kv_mode = pools.seal_bits != 0 ? 8
+                        : pools.k_q80 != nullptr ? 7
                         : pools.k_q4 != nullptr ? (pools.kv_fp4 ? 4 : 2)
                         : (pools.k_q != nullptr && pools.v_q4 != nullptr ? 3 : (pools.k_q != nullptr ? 1 : 0));
     if (kv_mode == 7 ? (!pools.v_q51)
@@ -372,7 +386,10 @@ void qsa_decode_attn_step(const float* q, const QsaAttnPools& pools, const int32
     const float scale = 1.0f / sqrtf((float) HD);
     const dim3 grid((unsigned) n_chunks, (unsigned) s.n_head_kv);
     cudaStream_t st = (cudaStream_t) stream;
-    if (kv_mode == 7)
+    if (kv_mode == 8)
+        ATTN_CHUNK(8)<<<grid, THREADS, 0, st>>>(q, pools, ids, step, (int) s.n_head_kv, (int) s.page_size,
+                                                        scale, part_acc, part_m, part_l, n_chunks, 0, 0);
+    else if (kv_mode == 7)
         ATTN_CHUNK(7)<<<grid, THREADS, 0, st>>>(q, pools, ids, step, (int) s.n_head_kv, (int) s.page_size,
                                                         scale, part_acc, part_m, part_l, n_chunks, 0, 0);
     else if (kv_mode == 4)

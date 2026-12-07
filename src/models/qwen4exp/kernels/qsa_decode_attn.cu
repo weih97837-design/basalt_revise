@@ -6,6 +6,7 @@
 #include "basalt/models/qwen4exp/kernels/kv_k8v5.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa_seg.hpp"
 #include "basalt/kernels/kv_fp4.cuh"
+#include "basalt/models/qwen4exp/kernels/kv_seal_read.cuh"
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>

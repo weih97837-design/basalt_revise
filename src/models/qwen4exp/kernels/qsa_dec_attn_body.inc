@@ -80,7 +80,7 @@ __device__ __forceinline__ void cp_async_wait_all() { asm volatile("cp.async.com
 // Shared chunk rows hold the pool's fp16, int8 or packed Q4_0 data. Only int8 stages separate scales.
 template <int KV_MODE> struct ChunkSmem {
     static constexpr int Q4_ROW = (HD / QK4_0) * sizeof(block_q4_0);
-    static constexpr int ROW = KV_MODE == 0 ? HD * 2 : (KV_MODE == 5 || KV_MODE == 6) ? Q4_ROW : HD;
+    static constexpr int ROW = (KV_MODE == 0 || KV_MODE == 7) ? HD * 2 : (KV_MODE == 5 || KV_MODE == 6) ? Q4_ROW : HD;
     static constexpr int NS = (KV_MODE == 5 || KV_MODE == 6) ? 1 : NSC;
     alignas(16) unsigned char k[CHUNK][ROW];
     alignas(16) unsigned char v[CHUNK][ROW];
@@ -112,7 +112,7 @@ struct AttnArgs {
 // k8 of the row's dimensions [d0, d0+8) as the reference's load8 computes them
 template <int KV_MODE>
 __device__ __forceinline__ void k8_from(const ChunkSmem<KV_MODE>& sm, int c, int d0, float* out) {
-    if constexpr (KV_MODE == 0) {
+    if constexpr (KV_MODE == 0 || KV_MODE == 7) {
         const uint4 raw = *reinterpret_cast<const uint4*>(&sm.k[c][d0 * 2]);
         const __half2* h2 = reinterpret_cast<const __half2*>(&raw);
 #pragma unroll
@@ -183,17 +183,21 @@ __device__ __forceinline__ void attn_chunk_dev(const AttnArgs& a, int chunk, int
     if (t < CHUNK) {
         long long r = -1;
         if (t < n_here) {
-            const long long page = (long long) pools.page_table[cell / a.page_size];
-            if (page >= 0) r = (page * a.n_kv_heads + kvh) * a.page_size + (cell % a.page_size);
+            if constexpr (KV_MODE == 7) {
+                r = seal_row(pools, cell, kvh, a.n_kv_heads, a.page_size);
+            } else {
+                const long long page = (long long) pools.page_table[cell / a.page_size];
+                if (page >= 0) r = (page * a.n_kv_heads + kvh) * a.page_size + (cell % a.page_size);
+            }
         }
         sm.row[t] = r;
     }
     __syncthreads();
     {
-        const unsigned char* kb = KV_MODE == 0 ? (const unsigned char*) pools.k_pool
+        const unsigned char* kb = (KV_MODE == 0 || KV_MODE == 7) ? (const unsigned char*) pools.k_pool
                                : (KV_MODE == 5 || KV_MODE == 6) ? (const unsigned char*) pools.k_q4
                                                                 : (const unsigned char*) pools.k_q;
-        const unsigned char* vb = KV_MODE == 0 ? (const unsigned char*) pools.v_pool
+        const unsigned char* vb = (KV_MODE == 0 || KV_MODE == 7) ? (const unsigned char*) pools.v_pool
                                : (KV_MODE == 5 || KV_MODE == 6) ? (const unsigned char*) pools.v_q4
                                                                 : (const unsigned char*) pools.v_q;
         for (int i = t; i < CHUNK * PER; i += THREADS) {
@@ -202,6 +206,21 @@ __device__ __forceinline__ void attn_chunk_dev(const AttnArgs& a, int chunk, int
             if (r < 0) {   // a masked or missing cell's values are zero, so the value loop needs no branch
                 *reinterpret_cast<uint4*>(&sm.v[c][j * 16]) = make_uint4(0, 0, 0, 0);
                 continue;
+            }
+            if constexpr (KV_MODE == 7) {
+                if (r & kSealedRow) {   // decoded here into the FP16 image the dense cells are copied into
+                    float x[8];
+                    seal_load<8>(pools, false, r, a.n_kv_heads, a.page_size, j * 8, x);
+                    __align__(16) __half2 h[4];
+#pragma unroll
+                    for (int e = 0; e < 4; ++e) h[e] = __floats2half2_rn(x[2 * e], x[2 * e + 1]);
+                    *reinterpret_cast<uint4*>(&sm.k[c][j * 16]) = *reinterpret_cast<const uint4*>(h);
+                    seal_load<8>(pools, true, r, a.n_kv_heads, a.page_size, j * 8, x);
+#pragma unroll
+                    for (int e = 0; e < 4; ++e) h[e] = __floats2half2_rn(x[2 * e], x[2 * e + 1]);
+                    *reinterpret_cast<uint4*>(&sm.v[c][j * 16]) = *reinterpret_cast<const uint4*>(h);
+                    continue;
+                }
             }
             cp_async16(&sm.k[c][j * 16], kb + r * ROW + j * 16);
             cp_async16(&sm.v[c][j * 16], vb + r * ROW + j * 16);
@@ -299,7 +318,7 @@ __device__ __forceinline__ void attn_chunk_dev(const AttnArgs& a, int chunk, int
 #pragma unroll 8
     for (int c = 0; c < CHUNK; ++c) {
         float v0, v1;
-        if constexpr (KV_MODE == 0) {
+        if constexpr (KV_MODE == 0 || KV_MODE == 7) {
             const float2 f = __half22float2(*reinterpret_cast<const __half2*>(&sm.v[c][t * 4]));
             v0 = f.x; v1 = f.y;
         } else if constexpr (KV_MODE == 5 || KV_MODE == 6) {
@@ -1114,6 +1133,9 @@ __global__ void __launch_bounds__(THREADS) verify_attn_merge(AttnArgs a) {
 
 bool a16(const void* p) { return ((uintptr_t) p & 15) == 0; }
 int kv_mode_of(const QsaAttnPools& p) {
+    if (p.seal_bits != 0)   // C2B/C3B/C4B: dense FP16 pages and coded cells, staged as FP16 rows (mode 7)
+        return (p.k_pool != nullptr && p.v_pool != nullptr && a16(p.k_pool) && a16(p.v_pool) && p.seal_store != nullptr &&
+                p.seal_sealed != nullptr && p.seal_codebook != nullptr && p.seal_ring_pages > 0) ? 7 : -1;
     if (p.k_q4 != nullptr || p.v_q4 != nullptr)   // --kv q4_0 / nvfp4: packed blocks, staged into the int8 rows (mode 5/6)
         return (p.k_q4 != nullptr && p.v_q4 != nullptr && a16(p.k_q4) && a16(p.v_q4) &&
                 ((uintptr_t) p.k_q4 & 7) == 0) ? (p.kv_fp4 ? 6 : 5) : -1;
@@ -1198,7 +1220,11 @@ void qsa_dec_attn(const float* q, const QsaAttnPools& pools, const int32_t* ids,
     cudaStream_t st = (cudaStream_t) stream;
     a.xq = a.attn_gated != nullptr ? xq : nullptr;
     const dim3 grid((unsigned) a.n_chunks, (unsigned) s.n_head_kv, (unsigned) n_q);
-    if (mode == 6) {   // NVFP4 stores rotated keys, so the unrotated draft path never uses it.
+    if (mode == 7) {   // C2B/C3B/C4B: rotated too
+        constexpr size_t bytes = sizeof(ChunkSmem<7>);
+        opt_in<8>(attn_chunk_v2<7, false>, bytes);
+        launch_pdl(attn_chunk_v2<7, false>, grid, dim3(THREADS), bytes, st, a);
+    } else if (mode == 6) {   // NVFP4 stores rotated keys, so the unrotated draft path never uses it.
         constexpr size_t bytes = sizeof(ChunkSmem<6>);
         opt_in<6>(attn_chunk_v2<6, false>, bytes);
         launch_pdl(attn_chunk_v2<6, false>, grid, dim3(THREADS), bytes, st, a);
@@ -1263,7 +1289,7 @@ void qsa_dec_attn_seg(const float* q, const QsaSegTable& t, QsaSegKv kv, const i
         std::exit(1);
     }
     // NVFP4 holds rotated keys and values: the merge's output is in the rotated domain, where the gate does not apply
-    if (kv == QsaSegKv::Nvfp4 && (q_full != nullptr || attn_gated != nullptr || xq != nullptr)) {
+    if ((kv == QsaSegKv::Nvfp4 || kv == QsaSegKv::Seal) && (q_full != nullptr || attn_gated != nullptr || xq != nullptr)) {
         basalt::log::error("basalt", "qsa_dec_attn_seg: an NVFP4 window takes no gate (the caller gates after the rotation)");
         std::exit(1);
     }
@@ -1279,7 +1305,11 @@ void qsa_dec_attn_seg(const float* q, const QsaSegTable& t, QsaSegKv kv, const i
     cudaStream_t st = (cudaStream_t) stream;
     a.xq = a.attn_gated != nullptr ? xq : nullptr;
     const dim3 grid((unsigned) a.n_chunks, (unsigned) s.n_head_kv, (unsigned) n_q);
-    if (kv == QsaSegKv::Nvfp4) {   // qsa_dec_attn's mode 6 with each row's pools from its slot
+    if (kv == QsaSegKv::Seal) {   // qsa_dec_attn's mode 7 with each row's pools from its slot
+        constexpr size_t bytes = sizeof(ChunkSmem<7>);
+        opt_in<9>(attn_chunk_v2<7, true>, bytes);
+        launch_pdl(attn_chunk_v2<7, true>, grid, dim3(THREADS), bytes, st, a);
+    } else if (kv == QsaSegKv::Nvfp4) {   // qsa_dec_attn's mode 6 with each row's pools from its slot
         constexpr size_t bytes = sizeof(ChunkSmem<6>);
         opt_in<7>(attn_chunk_v2<6, true>, bytes);
         launch_pdl(attn_chunk_v2<6, true>, grid, dim3(THREADS), bytes, st, a);

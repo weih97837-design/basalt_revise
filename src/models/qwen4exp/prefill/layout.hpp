@@ -84,6 +84,7 @@ struct Fp4FusedPtrs {
 
 const MmqPlan& mmq_plan();
 float* grp_scales(uint8_t* grp_d);
+constexpr int kSealPrefillUnits = 64;   ///< seal blocks (all heads, K and V) the prompt path encodes a launch
 void take_stage(Alloc& o, const core::SessionState& ss, const basalt::kernels::QsaShapes& s,
                 basalt::kernels::KvHostPools& st, bool& ok);
 basalt::kernels::QsaAttnPools pools_of(const basalt::kernels::KvHostPools& h, const int32_t* table);

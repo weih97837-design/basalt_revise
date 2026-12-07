@@ -99,12 +99,12 @@ seal_mean_kernel(const float* __restrict__ x,
 
 #pragma unroll
     for (int t = 0; t < SEAL_BLOCK; ++t)
-        rows[t * SEAL_D + tid] *= static_cast<float>(signs[tid]);
+        if (signs != nullptr) rows[t * SEAL_D + tid] *= static_cast<float>(signs[tid]);
     __syncthreads();
 
-    // FWHT of all 16 rows at once (rows are independent)
+    // FWHT of all 16 rows at once (rows are independent); rows given without signs are rotated already
 #pragma unroll
-    for (int len = 1; len < SEAL_D; len <<= 1) {
+    for (int len = 1; len < (signs != nullptr ? SEAL_D : 1); len <<= 1) {
         const int grp = tid & (2 * len - 1);
         if (grp < len) {
             const int base = tid - grp;
@@ -121,7 +121,7 @@ seal_mean_kernel(const float* __restrict__ x,
     }
 #pragma unroll
     for (int t = 0; t < SEAL_BLOCK; ++t)
-        rows[t * SEAL_D + tid] *= (1.0f / 16.0f);
+        if (signs != nullptr) rows[t * SEAL_D + tid] *= (1.0f / 16.0f);
     __syncthreads();
 
     // pairwise mean over the 16 rotated rows (same order as the reference)
@@ -226,9 +226,11 @@ seal_viterbi_kernel(const float* __restrict__ x,
     // rotate the row
     work[tid] = x[row * SEAL_D + tid];
     __syncthreads();
-    work[tid] *= static_cast<float>(signs[tid]);
-    __syncthreads();
-    seal_fwht256(work);
+    if (signs != nullptr) {
+        work[tid] *= static_cast<float>(signs[tid]);
+        __syncthreads();
+        seal_fwht256(work);
+    }
 
     // residual
     work[tid] -= muhat;
@@ -268,6 +270,7 @@ seal_viterbi_kernel(const float* __restrict__ x,
         return;
     }
 
+    __syncthreads();   // every thread read the whole row for the statistics: no write before all have
     work[tid] = work[tid] / a;
     __syncthreads();
 

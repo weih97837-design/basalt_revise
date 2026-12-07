@@ -4,6 +4,7 @@
 #include "models/qwen4exp/load/engine_local.hpp"
 #include "models/qwen4exp/meta.hpp"
 
+#include "models/qwen4exp/cli/kv_batch.hpp"
 #include "basalt/artifact/gguf_reader.hpp"
 #include "basalt/core/model_file.hpp"
 #include "basalt/models/qwen4exp/decode/layout.hpp"
@@ -40,7 +41,8 @@ public:
         const size_t gb = o.gpu_mode.find_first_not_of(" \t"), ge = o.gpu_mode.find_last_not_of(" \t");
         const bool split = gb != std::string::npos && o.gpu_mode.compare(gb, ge - gb + 1, "split") == 0;   // (--gpu-mode, as given)
         const bool elastic = !split && o.kv_resident == 0 && !static_cast<const Options&>(o).vram_elastic &&
-                             o.max_context > core::kElasticKvBaseBatch;
+                             o.max_context > core::kElasticKvBaseBatch &&
+                             cli::kv_seal_bits(static_cast<const Options&>(o).kv) == 0;
         return elastic;
     }
     // the prompt path lends the expert cache's tail and the CPU pool, which the windows use: a read owns the card
