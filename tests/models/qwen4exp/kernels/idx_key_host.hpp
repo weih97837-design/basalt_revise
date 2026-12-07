@@ -21,7 +21,7 @@ inline basalt::kernels::IdxKey key_of(float v) {
 
 inline float key_value(basalt::kernels::IdxKey k) {
     __half h;
-    std::memcpy(&h, &k.bits, 2);
+    std::memcpy(static_cast<void*>(&h), &k.bits, 2);  // GCC: __half has a protected member
     return __half2float(h);
 }
 
