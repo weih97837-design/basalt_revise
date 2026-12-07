@@ -650,3 +650,78 @@ a.tot { color: inherit; text-decoration: none; }
 .sidle { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; }
 .sidle b { font: 500 16px/1.2 var(--font-sans); color: var(--fg-2); }
 .sidle span { font: 400 12px/1.4 var(--font-mono); color: var(--fg-3); }
+
+/* Persistent compact slot list; expansion survives live monitor redraws. */
+#p-slots { overflow-y: auto; }
+.slot-list { width: 100%; }
+.slot-list-head, .slot-line { display: grid; grid-template-columns: minmax(100px, 1fr) 70px minmax(100px, 1fr) 62px 18px; gap: 10px; align-items: center; }
+.slot-list-head { padding: 10px 8px; color: var(--fg-3); font: 12px/1 var(--font-mono); }
+.slot-list-head span:not(:first-child), .slot-line > span:not(:first-child) { text-align: right; }
+.slot-line { width: 100%; min-height: 46px; padding: 8px; border: 0; border-top: 1px solid var(--line-soft); background: transparent; color: var(--fg-2); cursor: pointer; font: 14px/1.2 var(--font-mono); }
+.slot-line:hover, .slot-line:focus-visible { background: rgba(255,255,255,.04); }
+.slot-line.active .slot-rate, .slot-line.active .slot-name small { color: var(--accent); }
+.slot-name { text-align: left; white-space: nowrap; font-family: var(--font-sans); }
+.slot-name small { color: var(--fg-3); font-size: 11px; }
+.slot-chevron { color: var(--fg-3); }
+.slot-detail { padding: 14px 8px 18px; border-top: 1px solid var(--line-soft); }
+.slot-detail .secs { --secs: repeat(auto-fit, minmax(130px, 1fr)); gap: 18px; }
+.slot-detail .strip { min-height: 60px; }
+@media (max-width: 600px) {
+  .slot-list-head, .slot-line { grid-template-columns: minmax(75px, 1fr) 48px minmax(85px, 1fr) 46px 12px; gap: 4px; }
+  .slot-line { font-size: 12px; padding-inline: 3px; }
+  .slot-list-head { font-size: 10px; padding-inline: 3px; }
+  .slot-name small { font-size: 10px; }
+  .slot-detail .secs { --secs: repeat(2, minmax(0, 1fr)); }
+  .slot-detail .secs section { display: block; grid-row: auto; }
+  .slot-detail .secs section > * { margin-bottom: 7px; }
+}
+
+/* Hide the expert map only while the engine reports all experts resident. */
+.exp.all-resident .map, .exp.all-resident .key { display: none; }
+
+/* Keep the footer below the panel and all six compact rows accessible. */
+.slot-line { min-height: 40px; }
+#p-slots { padding-bottom: 24px; scroll-padding-bottom: 24px; }
+@media (max-height: 760px), (max-width: 1180px) {
+  .tail { position: relative; bottom: auto; }
+}
+
+/* Compact slot columns; remove the bottom ticker. */
+.tail { display: none; }
+.slot-list { max-width: 760px; }
+.slot-list-head, .slot-line {
+  grid-template-columns: minmax(105px, 1fr) 75px minmax(120px, 1fr) 65px 18px;
+  column-gap: 12px;
+}
+@media (max-width: 600px) {
+  .slot-list-head, .slot-line {
+    grid-template-columns: minmax(75px, 1fr) 48px minmax(85px, 1fr) 46px 12px;
+    column-gap: 4px;
+  }
+}
+
+/* Desktop six-slot cards and live details dialog. */
+.slot-status { display: none; }
+@media (min-width: 761px) {
+  .slot-list { max-width: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .slot-list-head { display: none; }
+  .slot-entry { min-width: 0; }
+  .slot-entry > .slot-detail { display: none; }
+  .slot-line { min-height: 105px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto auto; gap: 12px; text-align: left; }
+  .slot-line:hover, .slot-line:focus-visible { border-color: var(--accent); background: var(--raised); }
+  .slot-name { grid-column: 1 / 3; color: var(--fg); font-size: 14px; font-weight: 600; }
+  .slot-status { display: block; grid-column: 3; color: var(--fg-3); font: 12px/1 var(--font-sans); }
+  .slot-line.active .slot-status { color: var(--accent); }
+  .slot-line > .slot-rate, .slot-line > .slot-context, .slot-line > .slot-accept { text-align: left !important; font-size: 13px; white-space: nowrap; }
+  .slot-line [data-label]::before { content: attr(data-label); display: block; color: var(--fg-3); font: 11px/1.2 var(--font-sans); margin-bottom: 5px; }
+  .slot-chevron { display: none; }
+}
+.slot-dialog { width: min(900px, calc(100vw - 32px)); max-height: min(80vh, 800px); padding: 22px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--fg); }
+.slot-dialog::backdrop { background: rgba(0,0,0,.7); }
+.slot-dialog > header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.slot-dialog > header small { color: var(--fg-3); font: 11px/1 var(--font-mono); letter-spacing: .12em; }
+.slot-dialog h2 { margin: 6px 0 0; font: 600 21px/1.2 var(--font-sans); }
+.slot-dialog-close { width: 36px; height: 36px; border-radius: 8px; color: var(--fg-2); font-size: 24px; line-height: 1; }
+.slot-dialog-close:hover, .slot-dialog-close:focus-visible { background: var(--raised); color: var(--fg); }
+.slot-dialog-card .secs { --secs: repeat(auto-fit, minmax(145px, 1fr)); gap: 18px; }
+.slot-dialog-card .strip { min-height: 95px; }

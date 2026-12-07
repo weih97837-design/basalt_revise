@@ -49,6 +49,7 @@ constexpr uint64_t kStage = 8ull << 20;    // one write
 constexpr uint64_t kPiece = 4ull << 20;    // one read
 constexpr int kReaders = 8;                // reads in flight
 constexpr uint64_t kSpaceFloor = 4ull << 30;   // a write leaves this much of the volume free
+constexpr uint64_t kRoomAgain = 6ull << 30;    // the "full" warning is said again only after the volume has this much free
 constexpr int64_t kBlockCells = 4096;      // K/V cells per block file
 constexpr int64_t kOrphanAge = 60;         // seconds: a younger unreferenced file may be another process's write
 constexpr int kTurnStates = 3;             // turn-end states a stored conversation keeps beside its root
@@ -1325,7 +1326,7 @@ void ConversationStore::writer() {
         const uint64_t free_bytes = basalt::platform::disk_free_bytes(dir_);
         const bool room = free_bytes >= kSpaceFloor && job->bytes <= free_bytes - kSpaceFloor;
         const bool ok = room && write_job(*job, wrote, whole, why);
-        if (!room)
+        if (!room && !full_said_.exchange(true))
             basalt::log::warn("basalt serve", "conversation cache: %s has %.1f GiB free, not written (%.1f GiB "
                               "image, %.0f GiB kept free)", dir_.c_str(), (double) free_bytes / 1073741824.0,
                               (double) job->bytes / 1073741824.0, (double) kSpaceFloor / 1073741824.0);
@@ -1574,7 +1575,7 @@ bool ConversationStore::fits(uint64_t bytes) const {
         basalt::log::warn("basalt serve", "conversation cache: %s has %.1f GiB free, so conversations are not written "
                           "to disk until it has room (%.0f GiB kept free)", dir_.c_str(), (double) free_bytes / 1073741824.0,
                           (double) kSpaceFloor / 1073741824.0);
-    else if (room && full_said_.exchange(false))
+    else if (room && free_bytes >= kRoomAgain && full_said_.exchange(false))
         basalt::log::info("basalt serve", "conversation cache: %s has room again", dir_.c_str());
     return room;
 }

@@ -434,6 +434,8 @@ const els = new Map();
 const getEl = sel => { if (!els.has(sel)) els.set(sel, makeEl()); return els.get(sel); };
 const enc = new TextEncoder();
 const streams = [], logPaths = [], timers = [];
+// the reconnects a dropped stream schedules (2 s); the 25 s stall watchdogs are not retries
+const retries = () => timers.filter(t => t.ms === 2000).length;
 function makeStream() {
   const q = []; let waiter = null, closed = false;
   const push = s => {
@@ -482,7 +484,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8") + "\n" + fs.readFile
     streams[0].push('event: logs\\ndata: {"lines":[],"next":0,"instance_id":"s1","reset":false,"dropped":false}\\n\\n');
     await flush();
     out.emptyInitial = {
-      status: $("#log-status").textContent, retries: timers.length, lastLog, logInstance,
+      status: $("#log-status").textContent, retries: retries(), lastLog, logInstance,
       placeholder: $("#log").children.map(c => c.textContent),
     };
     streams[0].push('event: logs\\ndata: ' + JSON.stringify({
@@ -495,7 +497,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8") + "\n" + fs.readFile
     }) + '\\n\\n');
     await flush();
     out.afterLines = {
-      status: $("#log-status").textContent, retries: timers.length, logCount, warnCount,
+      status: $("#log-status").textContent, retries: retries(), logCount, warnCount,
       classes: $("#log").children.map(c => c.className),
       tickerLvl: $("#ticker").dataset.lvl,
       tickerHasBoom: $("#ticker-t").textContent.includes("boom"),
@@ -503,25 +505,25 @@ vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8") + "\n" + fs.readFile
     // Simulate disconnect + scheduled reconnect receiving an empty frame (no new lines)
     streams[0].close();
     await flush();
-    out.afterClose = { status: $("#log-status").textContent, retries: timers.length };
-    timers[timers.length - 1].fn();
+    out.afterClose = { status: $("#log-status").textContent, retries: retries() };
+    timers.filter(t => t.ms === 2000).at(-1).fn();
     await flush();
     streams[1].push('event: logs\\ndata: {"lines":[],"next":3,"instance_id":"s1","reset":false,"dropped":false}\\n\\n');
     await flush();
     out.afterEmptyReconnect = {
-      path: logPaths[1], status: $("#log-status").textContent, retries: timers.length,
+      path: logPaths[1], status: $("#log-status").textContent, retries: retries(),
       logCount, warnCount, tickerLvl: $("#ticker").dataset.lvl, lineCount: $("#log").children.length,
     };
     // Server restart with empty buffer
     streams[1].push('event: logs\\ndata: {"lines":[],"next":0,"instance_id":"s2","reset":true,"dropped":false}\\n\\n');
     await flush();
     out.afterEmptyReset = {
-      status: $("#log-status").textContent, retries: timers.length, logCount, warnCount,
+      status: $("#log-status").textContent, retries: retries(), logCount, warnCount,
       lastLog, logInstance, tickerText: $("#ticker-t").textContent, tickerLvl: $("#ticker").dataset.lvl,
       placeholder: $("#log").children.map(c => c.textContent),
     };
     return out;
-  };`, Object.assign(ctx, { streams, logPaths, timers }));
+  };`, Object.assign(ctx, { streams, logPaths, timers, retries }));
 ctx.run().then(o => process.stdout.write(JSON.stringify(o)));
 """
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
@@ -550,7 +552,7 @@ ctx.run().then(o => process.stdout.write(JSON.stringify(o)));
             "placeholder": ["The server restarted."],
         })
 
-    def test_three_slot_grid_storage_guard_and_null_ccd(self):
+    def test_three_slot_grid_storage_guard_and_hardware_panel(self):
         self.assertIn(".scards.n3, .scards.n4", APP_CSS)
         self.assertIn(".scards.n2, .scards.n3, .scards.n4", APP_CSS)
         if not NODE:
@@ -587,7 +589,9 @@ const ctx = {
 vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8") + "\n" + fs.readFileSync(process.argv[3], "utf8") + `
   setTab("hw");
   $("#auth").onsubmit({ preventDefault() {} });
-  drawHw({ gpus: [], cpu: 25, cpu_ccd: [42.4, null, 0], ram_used: 1, ram_total: 2 }, { gpus: [], cpu_name: "Test" }, { gpus: [] }, {});
+  const GiB = 1024 ** 3;
+  drawHw({ gpus: [], cpu: 25, cpu_ccd: [42.4, null, 0], ram_used: 60 * GiB, ram_total: 64 * GiB,
+    ram_parts: { experts: 20 * GiB, other: 40 * GiB, page_cache: 16 * GiB } }, { gpus: [], cpu_name: "Test" }, { gpus: [] }, {});
   globalThis.out = { tab, apiKey, hwHtml: $("#p-hw").innerHTML };`, ctx);
 process.stdout.write(JSON.stringify(ctx.out));
 """
@@ -605,3 +609,6 @@ process.stdout.write(JSON.stringify(ctx.out));
         self.assertIn("<b>-</b>", o["hwHtml"])
         self.assertIn("<span>CCD 2</span>", o["hwHtml"])
         self.assertIn("<b>0%</b>", o["hwHtml"])
+        self.assertEqual(re.findall(r'title="([^"]+ [\d.]+ GiB)"', o["hwHtml"]),
+                         ["Experts 20.0 GiB", "Other 40.0 GiB", "Available 4.0 GiB"])
+        self.assertIn("<dt>Page cache</dt><dd>16.0", o["hwHtml"])

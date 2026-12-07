@@ -19,6 +19,7 @@
 #include "models/deepseek41/ops.hpp"
 #include "basalt/core/expert_tier.hpp"
 #include "basalt/core/on_device.hpp"
+#include "basalt/core/window_sync.hpp"
 
 #include <cuda_runtime.h>
 
@@ -101,7 +102,7 @@ IndexMode index_mode(int il) { return il == 20 ? IndexMode::Level1 : il > 20 ? I
 
 // What every session's ops share on one card (DsModel::ops_scratch): a window's attention rows, the experts' staging and
 // the shared expert's graphs. Windows run one at a time, each to its end, so one set serves every session; it is sized
-// for a batch window of kMaxRows rows.
+// for a batch window of DsModel::batch_rows() rows.
 struct CardScratch {
     int dev = 0;
     std::vector<void*> dev_allocs, host_allocs;
@@ -240,7 +241,7 @@ public:
         if (!w) {
             auto c = std::make_shared<CardScratch>();
             c->dev = dev_;
-            constexpr int R = kMaxRows;
+            const int R = m_.batch_rows();
             const size_t xq = std::max<size_t>({kernels::native_q8_1_bytes(kAttnEmbd, R), attn_out_scratch_bytes(R), 1 << 16});
             const int nf = g_.n_ff_exp * std::max(g_.n_shared, 1);
             if (!c->alloc(&c->xq, xq) || !c->alloc(&c->xq2, std::max<size_t>(q_path_scratch_bytes(R), 1 << 16)) ||
@@ -631,7 +632,7 @@ public:
     bool attention_rows(int il, int n_segs, LayerOps* const* segs, const int* row0, const int* n, int rows, const int32_t* pos,
                         const float* x, float* out, void* stream, std::string& err) override {
         KernelOps* ops[kMaxRows];
-        if (n_segs < 1 || n_segs > kMaxRows || rows > kMaxRows) {
+        if (n_segs < 1 || n_segs > kMaxRows || rows > m_.batch_rows()) {
             err = "deepseek41: a batch window of " + std::to_string(rows) + " rows";
             return false;
         }
@@ -776,15 +777,16 @@ public:
     bool ensure_tier(std::string& err) {
         if (tier_) return true;
         core::OnDevice here(dev_);
-        const int kRows = kMaxRows * g_.n_used;   // routed outputs of a batch window: rows x routed experts
+        const int rows = m_.batch_rows();
+        const int routed = rows * g_.n_used;   // routed outputs of a batch window: rows x routed experts
         constexpr unsigned kMapped = cudaHostAllocPortable | cudaHostAllocMapped;
         if (!sc_->experts) {   // the card's expert staging, once for every session
             CardScratch& c = *sc_;
             constexpr size_t kPlanBytes = std::max(sizeof(ExpertPlan), sizeof(WindowPlan));
             c.share_g.assign((size_t) g_.n_layers * (kMaxK + 1), nullptr);
-            if (!c.alloc(&c.ex_xq, kernels::native_q8_1_bytes(g_.n_embd, kMaxRows)) ||
-                !c.alloc(&c.ex_scr, kernels::native_expert_scratch_bytes(kRows, g_.n_ff_exp)) ||
-                !c.alloc((void**) &c.ex_rows, (size_t) kRows * g_.n_embd * 4) || !c.alloc(&c.ex_plan, kPlanBytes) ||
+            if (!c.alloc(&c.ex_xq, kernels::native_q8_1_bytes(g_.n_embd, rows)) ||
+                !c.alloc(&c.ex_scr, kernels::native_expert_scratch_bytes(routed, g_.n_ff_exp)) ||
+                !c.alloc((void**) &c.ex_rows, (size_t) routed * g_.n_embd * 4) || !c.alloc(&c.ex_plan, kPlanBytes) ||
                 !c.alloc(&c.ex_plan2, kPlanBytes))
                 return oom(err);
             // the hits plan of a token and the CPU's rows are mapped host memory read by kernels (a captured launch reads
@@ -824,14 +826,14 @@ public:
             }
             return true;
         }
-        if (cudaHostAlloc((void**) &h_x_, (size_t) kMaxRows * g_.n_embd * 4, kMapped) != cudaSuccess ||
-            cudaHostAlloc((void**) &h_rows_, (size_t) kRows * g_.n_embd * 4, kMapped) != cudaSuccess ||
+        if (cudaHostAlloc((void**) &h_x_, (size_t) rows * g_.n_embd * 4, kMapped) != cudaSuccess ||
+            cudaHostAlloc((void**) &h_rows_, (size_t) routed * g_.n_embd * 4, kMapped) != cudaSuccess ||
             cudaHostGetDevicePointer((void**) &d_rows_, h_rows_, 0) != cudaSuccess ||
             cudaHostGetDevicePointer((void**) &d_x_host_, h_x_, 0) != cudaSuccess) {
             err = "deepseek41: cannot allocate the pinned expert staging";
             return false;
         }
-        core::PeerExperts::set_capacity((int64_t) kMaxRows * g_.n_used);   // a batch window's entries on a second card
+        core::PeerExperts::set_capacity((int64_t) routed);   // a batch window's entries on a second card
         auto t = std::make_shared<core::ExpertTier>(m_.tier_spec(card_));
         const prefillp::Dims d = m_.prompt_dims();
         core::ExpertTier::Reserve r;
@@ -896,7 +898,7 @@ public:
         const int tl = il - tier_lo_;   // the card's tier knows its layers from 0
         const ExpertLayer& el = m_.pack().experts[(size_t) il];
         const int K = g_.n_used;
-        if (T * K > kLookupK) {
+        if (T > m_.batch_rows() || T * K > kLookupK) {
             err = "deepseek41: decode window exceeds expert lookup capacity";
             return false;
         }
@@ -1039,23 +1041,26 @@ public:
     // A launch that failed never writes them.
     void await_ids(cudaStream_t st, int n_ids) {
         if (sc_->ids_read) {   // a layer that failed left its ids behind
-            cudaStreamSynchronize(st);
+            core::window_sync::host_sync(st);
             return;
         }
         sc_->ids_read = true;
         (void) cudaStreamQuery(st);   // submit the publish before polling its host word
         constexpr int kSpins = 1 << 22;
         const volatile int32_t* ids = h_ids_;
-        for (int s = 0; s < kSpins; ++s) {
-            bool all = true;
-            for (int k = 0; k < n_ids; ++k) all = all && ids[k] != kIdPending;
-            if (all) {
-                std::atomic_thread_fence(std::memory_order_acquire);
-                return;
+        {   // the spin counts as the window's gpu_wait; the fallback sync below times itself
+            core::window_sync::HostSpin spin;
+            for (int s = 0; s < kSpins; ++s) {
+                bool all = true;
+                for (int k = 0; k < n_ids; ++k) all = all && ids[k] != kIdPending;
+                if (all) {
+                    std::atomic_thread_fence(std::memory_order_acquire);
+                    return;
+                }
+                platform::cpu_relax();
             }
-            platform::cpu_relax();
         }
-        cudaStreamSynchronize(st);
+        core::window_sync::host_sync(st);
     }
 
     // With `shared_out` set, the head has queued the shared expert, and the weighted sum adds its result.
@@ -1083,7 +1088,7 @@ public:
             armed.peer = peer;
         }
         if (shared_out) await_ids(st, K);
-        else cudaStreamSynchronize(st);
+        else core::window_sync::host_sync(st);
         core::ExpertTier::Lookup lk;
         if (!tier_->lookup(tl, h_ids_, K, lk, err)) return false;
         const int n_fetched = tier_->fetch(tl, lk);
@@ -1149,7 +1154,7 @@ public:
                     return false;
                 }
             }
-            if (cudaGraphLaunch(exec, st) != cudaSuccess) {
+            if (core::window_sync::timed_graph_launch(exec, st) != cudaSuccess) {
                 err = "deepseek41: launching a layer's experts failed";
                 return false;
             }
