@@ -46,6 +46,7 @@ struct KvHostPools {
     int32_t seal_bits = 0;
     int32_t sink_blocks = 0, ring_blocks = 0;
     uint8_t* store = nullptr;               ///< [seal block][kv_head][K, V] x seal::block_bytes(bits)
+    int64_t store_stride = 0;               ///< bytes from a seal block to the next: its own size, or more in a shared range
     int32_t* sealed = nullptr;              ///< (1,) device: the first cell not yet sealed
     const float* codebook = nullptr;
     const int8_t* signs = nullptr;

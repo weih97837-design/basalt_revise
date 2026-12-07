@@ -38,6 +38,7 @@ struct QsaAttnPools {
     int seal_bits = 0;
     int seal_sink_pages = 0, seal_ring_pages = 0;
     const uint8_t* seal_store = nullptr;
+    int64_t seal_stride = 0;                ///< KvHostPools::store_stride
     const int32_t* seal_sealed = nullptr;   ///< (1,) the first cell not yet sealed
     const float* seal_codebook = nullptr;
 };

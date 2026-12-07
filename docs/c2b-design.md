@@ -21,11 +21,26 @@ Per QSA layer and sequence:
 - every cell at least 208 behind the head trellis-coded in VRAM (the lag keeps a rejected draft off sealed blocks).
 The attention kernels read either one (`kernels/kv_seal_read.cuh`), solo and batch; a sealed cell is decoded to FP16
 on the fly. Queries are rotated and the output rotated back, as with NVFP4. Nothing is INT8 and there is no slot pool.
-The fixed cost is about 13 MiB a sequence (10 QSA layers), so C2B takes less memory than NVFP4 past about 5 K tokens.
+
+## Memory (10 QSA layers, per sequence)
+| | dense sink + ring | per 1 K cells | 4 K cells | 32 K | 64 K |
+|---|---|---|---|---|---|
+| NVFP4 | none | 5.6 MiB | 23 MiB | 180 MiB | 360 MiB |
+| C2B | 12.5 MiB, fixed | 2.9 MiB | 24 MiB | 106 MiB | 200 MiB |
+
+Computed from the layouts (without the pooled index keys and rope tables, which both formats have); not measured.
+C2B takes less than NVFP4 past about 5 K cells. A slot with no conversation still holds the dense 12.5 MiB.
+
+On a server on one card the store is elastic, like the other formats' pools (`decode/kv_arena.hpp`): only the cells a
+conversation has reached are backed, and the rest of the VRAM is the expert cache's. The layers' stores share one range,
+a whole seal block of each layer in turn (`KvHostPools::store_stride`), so a short conversation does not cost an
+allocation granule for every layer. Without an elastic KV (not serving, or a context under the elastic base) the store
+is allocated for the whole context.
 
 The prompt path decodes a layer into an FP16 staging pool (the whole context: 2 KiB a cell), runs the FP16 prompt
-attention on it, and seals the chunk's blocks from it.
+attention on it, and seals the chunk's blocks from it. The pool is part of the prompt path's buffers, which a server
+borrows from the expert cache while it reads a prompt.
 
 ## Not yet
-Prompt cache, conversation cache, KV streaming, elastic KV and a layer split are off or refused with c2b|c3b|c4b.
+Prompt cache, conversation cache, KV streaming and a layer split are off or refused with c2b|c3b|c4b.
 The MTP drafter keeps INT8.

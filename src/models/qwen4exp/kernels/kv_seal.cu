@@ -90,7 +90,7 @@ __global__ void step_finish_kernel(QsaSegTable t, KvHostPools host, int heads, c
     const int first = *host.sealed;
     const int bytes = heads * 2 * seal::block_bytes(host.seal_bits);
     const uint8_t* src = out + (size_t) j * bytes;
-    uint8_t* dst = host.store + (size_t) ((first - kKvSealSink) / seal::BLOCK) * bytes;
+    uint8_t* dst = host.store + (size_t) ((first - kKvSealSink) / seal::BLOCK) * (size_t) host.store_stride;
     for (int i = threadIdx.x; i < bytes; i += blockDim.x) dst[i] = src[i];
     __syncthreads();
     if (threadIdx.x == 0) *host.sealed = first + seal::BLOCK;   // after the codes: a reader takes them from here on
@@ -134,6 +134,7 @@ QsaAttnPools read_pools(const KvHostPools& host) {
     p.seal_sink_pages = host.sink_blocks;
     p.seal_ring_pages = host.ring_blocks;
     p.seal_store = host.store;
+    p.seal_stride = host.store_stride;
     p.seal_sealed = host.sealed;
     p.seal_codebook = host.codebook;
     return p;
@@ -206,8 +207,10 @@ void kv_seal_prefill(const KvHostPools& host, const KvHostPools& stage, int64_t 
         prefill_gather_kernel<<<n, 256, 0, st>>>(stage, first, heads, (int) s.page_size, sc.x);
         check("prefill gather");
         seal_encode_blocks(sc.x, n * g, bits, host.codebook, nullptr, sc.out, stream);
-        if (cudaMemcpyAsync(host.store + (size_t) ((first - kKvSealSink) / seal::BLOCK) * bytes, sc.out,
-                            (size_t) n * bytes, cudaMemcpyDeviceToDevice, st) != cudaSuccess)
+        // one row per block: in a shared range the next block is store_stride on, not right behind
+        if (cudaMemcpy2DAsync(host.store + (size_t) ((first - kKvSealSink) / seal::BLOCK) * (size_t) host.store_stride,
+                              (size_t) host.store_stride, sc.out, (size_t) bytes, (size_t) bytes, (size_t) n,
+                              cudaMemcpyDeviceToDevice, st) != cudaSuccess)
             check("store");
         first += n * seal::BLOCK;
         count -= n;

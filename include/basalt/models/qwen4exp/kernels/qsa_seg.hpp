@@ -64,6 +64,7 @@ struct QsaSegSlot {
             p.seal_sink_pages = host.sink_blocks;
             p.seal_ring_pages = host.ring_blocks;
             p.seal_store = host.store;
+            p.seal_stride = host.store_stride;
             p.seal_sealed = host.sealed;
             p.seal_codebook = host.codebook;
         }

@@ -483,10 +483,11 @@ KvPlan kv_plan(const QsaShapes& s, int64_t max_cells, int64_t ring_cells) {
     return p;
 }
 // A state is elastic when the process asks for it and its K/V is whole in VRAM: the K/V pools, the indexer's pooled
-// keys and the rope tables then live in the state's arena, backed by prefix.  The pooled keys are one row per
-// idx_block cells, so they page with the K/V only when a page holds a whole number of rows.
+// keys and the rope tables then live in the state's arena, backed by prefix.  A sealed state's arena holds its store
+// in place of the pools (its dense sink and ring have a fixed size and stay in the session arena).  The pooled keys are
+// one row per idx_block cells, so they page with the K/V only when a page holds a whole number of rows.
 bool kv_elastic_state(const QsaShapes& s, const KvPlan& p) {
-    return g_kv_elastic > 0 && p.mode == 0 && s.idx_block > 0 && s.page_size % s.idx_block == 0;
+    return g_kv_elastic > 0 && (p.mode == 0 || p.mode == 3) && s.idx_block > 0 && s.page_size % s.idx_block == 0;
 }
 // A whole-in-VRAM state's page table is the identity (logical page p at p * page_mul) and nothing writes it: one table per
 // (device, pages, multiplier) serves every such state of the process, so a session's layers and all its slots read one
@@ -510,9 +511,8 @@ int32_t* identity_page_table(int64_t pages, int64_t mul) {
     return t;
 }
 // The codebook (seal::CODEBOOK floats), the sealed count and one sequence's seal scratch, besides the store
-uint64_t kv_seal_state_bytes(const QsaShapes& s, int bits, int64_t max_cells) {
-    return basalt::kernels::kv_seal_store_bytes(s, bits, max_cells) + basalt::kernels::seal::CODEBOOK * 4 + 16 +
-           basalt::kernels::kv_seal_scratch_bytes(s, bits, 1) + 4 * 16;
+uint64_t kv_seal_state_bytes(const QsaShapes& s, int bits) {
+    return basalt::kernels::seal::CODEBOOK * 4 + 16 + basalt::kernels::kv_seal_scratch_bytes(s, bits, 1) + 4 * 16;
 }
 uint64_t kv_pool_bytes(const QsaShapes& s, int64_t pages, bool k8v5, bool hybrid, bool int8) {
     if (k8v5) {   // K8V5: the rotated Q8_0 K blocks plus the rotated Q5_1 V blocks (kv_k8v5.hpp)
@@ -541,7 +541,8 @@ uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_ro
     const bool elastic = kv_elastic_state(s, p);   // elastic: pools, pooled keys and rope live in their own ranges
     if (p.mode == 3)
         n += (uint64_t) p.slots * s.n_head_kv * s.page_size * s.head_dim * 2 * 2 + 4 * 16 +
-             kv_seal_state_bytes(s, g_kv_seal, max_cells);
+             kv_seal_state_bytes(s, g_kv_seal) +
+             (elastic ? 0 : basalt::kernels::kv_seal_store_bytes(s, g_kv_seal, max_cells));
     else if (!elastic)
         n += kv_pool_bytes(s, p.slots, g_kv_k8v5 && ring_cells <= 0, g_kv_hybrid && ring_cells <= 0,
                            g_kv_int8 || g_kv_hybrid) + 4 * 16;   // K/V pools (the VRAM slots)
@@ -606,12 +607,19 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
     st.kv_arena = nullptr;
     std::vector<uint8_t> rope_cos_host, rope_sin_host;   // the rope table, kept to fill the arena as it grows
     const bool elastic = kv_elastic_state(s, p);
+    // sealed: the bytes of one seal block (all heads, K and V), and where this layer's blocks lie
+    const uint64_t seal_block = st.seal_bits == 0 ? 0
+                                    : (uint64_t) s.n_head_kv * 2 * basalt::kernels::seal::block_bytes(st.seal_bits);
+    const uint64_t seal_pages = (uint64_t) basalt::kernels::seal::BLOCK / s.page_size;   // pages a block's cells fill
+    uint8_t* seal_store = nullptr;
+    uint64_t seal_stride = seal_block;
     if (elastic) {
         // the same arrays, each in its own reserved range: per page, the row bytes of each array
         const uint64_t pr = (uint64_t) s.n_head_kv * s.page_size;
         const uint64_t code = pr * s.head_dim, scale = pr * (s.head_dim / basalt::kernels::KV_Q8_GROUP) * 2;
         std::vector<uint64_t> page_bytes;
-        if (st.kv_hybrid) page_bytes = {code, scale, pr * q4_row};
+        if (st.seal_bits != 0) page_bytes = {seal_block / seal_pages};   // the store, a page's share of a block
+        else if (st.kv_hybrid) page_bytes = {code, scale, pr * q4_row};
         else if (st.kv_k8v5) page_bytes = {pr * k80_row, pr * q51_row};
         else if (st.kv_q4) page_bytes = {pr * q4_row, pr * q4_row};
         else if (st.kv_int8) page_bytes = {code, code, scale, scale};
@@ -624,7 +632,7 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
         std::vector<int> tenant(n_kv, -1);   // the array's group (index into group->page_bytes), when grouped
         std::vector<int64_t> tenant_at(n_kv, 0);
         QsaKvGroup* grp = g_kv_group;
-        if (grp != nullptr && !grp->refused && grp->layers > 0 && p.mode == 0 && ring_cells <= 0) {
+        if (grp != nullptr && !grp->refused && grp->layers > 0 && ring_cells <= 0) {   // (mode 0 or 3: elastic)
             if (grp->arena == nullptr) {
                 std::vector<uint64_t> sizes;
                 std::vector<int64_t> per;
@@ -730,7 +738,7 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
         }
         if (grouped) {
             st.kv_group = grp->arena;
-            st.page_mul = grp->mul;
+            if (st.seal_bits == 0) st.page_mul = grp->mul;   // (a sealed state's pools are its own, contiguous)
             if (!g_kv_lazy && !grp->arena->map(std::min(g_kv_elastic, max_cells), err)) {
                 basalt::log::error("basalt", "elastic KV: %s", err.c_str());
                 delete a;
@@ -753,7 +761,18 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
             st.cos_tab = (float*) a->array(rope_at);
             st.sin_tab = (float*) a->array(rope_at + 1);
         }
-        if (st.kv_hybrid) {
+        if (st.seal_bits != 0) {
+            st.k_pool = c.take<uint16_t>(rows * s.head_dim);
+            st.v_pool = c.take<uint16_t>(rows * s.head_dim);
+            if (grouped) {
+                // a tenant takes a whole block at a time (a block is coded and read as one piece): block j of tenant t
+                // lies t blocks into the j-th group of `mul` blocks, which the pages of the block's cells' range hold
+                seal_store = grp->arena->array((size_t) tenant[0]) + (uint64_t) tenant_at[0] * seal_block;
+                seal_stride = seal_block * (uint64_t) grp->mul;
+            } else {
+                seal_store = a->array(0);
+            }
+        } else if (st.kv_hybrid) {
             st.k_q = (int8_t*) pool_array(0); st.k_scale = (uint16_t*) pool_array(1); st.v_q4 = pool_array(2);
         } else if (st.kv_k8v5) {
             st.k_q80 = pool_array(0); st.v_q51 = pool_array(1);
@@ -838,7 +857,9 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
         st.host.seal_bits = st.seal_bits;
         st.host.sink_blocks = basalt::kernels::kKvSealSink / s.page_size;
         st.host.ring_blocks = basalt::kernels::kKvSealRing / s.page_size;
-        st.host.store = c.take_bytes(basalt::kernels::kv_seal_store_bytes(s, st.seal_bits, max_cells));
+        st.host.store = elastic ? seal_store
+                                : c.take_bytes(basalt::kernels::kv_seal_store_bytes(s, st.seal_bits, max_cells));
+        st.host.store_stride = (int64_t) seal_stride;
         st.host.sealed = c.take<int32_t>(1);
         float* codebook = c.take<float>(basalt::kernels::seal::CODEBOOK);
         st.host.codebook = codebook;
@@ -931,7 +952,10 @@ void qsa_state_zero(const QsaState& st, const ModelGeometry& g, void* stream) {
     const QsaShapes s = qsa_shapes(g);
     cudaStream_t cs = (cudaStream_t) stream;
     // elastic: only the backed pages (the rest has no memory; mapping more zeroes it)
-    const int64_t pages = st.kv_group != nullptr ? st.kv_group->cells() / s.page_size
+    // (sealed: the pools are the dense sink and ring, whole; the elastic store needs no clearing, as nothing of it
+    // is read before it is sealed anew)
+    const int64_t pages = st.kv_mode == 3 ? st.n_slots
+                        : st.kv_group != nullptr ? st.kv_group->cells() / s.page_size
                         : st.kv_arena != nullptr ? st.kv_arena->cells() / s.page_size : st.n_slots;
     const size_t rows = (size_t) pages * s.n_head_kv * s.page_size;
     // an array of `row` bytes a row: contiguous, or a tenant of the session's range (one page's bytes every page_mul pages')
@@ -1142,6 +1166,7 @@ basalt::kernels::QsaAttnPools qsa_attn_pools(const QsaState& st) {
         pools.seal_sink_pages = st.host.sink_blocks;
         pools.seal_ring_pages = st.host.ring_blocks;
         pools.seal_store = st.host.store;
+        pools.seal_stride = st.host.store_stride;
         pools.seal_sealed = st.host.sealed;
         pools.seal_codebook = st.host.codebook;
     }
