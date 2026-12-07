@@ -512,6 +512,8 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
     // `carve`'s order, buffer for buffer: R, inj, the row scales, mixed, mixed_bf, mixed_h, bo, steps, the int8
     // activations (the other hyper-connection rows live in the region).
     f(T * D);
+    if (basalt::kernels::loop_plan().on())   // --loop: the operators' scratch, which `carve` takes after R
+        o.take<uint8_t>(basalt::kernels::loop_scratch_bytes((int64_t) T), ok);
     f(T * HC); f(T * HC); f(T * N); o.take<uint16_t>(T * N, ok); o.take<uint16_t>(T * N, ok); o.take<uint16_t>(T * N, ok);
     o.take<int32_t>(T * basalt::kernels::kStepCount, ok);
     o.take<uint8_t>(i8::plane_bytes((int64_t) T, D), ok);

@@ -2,6 +2,8 @@
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
 
+#include <algorithm>
+
 namespace basalt::models::qwen4exp::generate {
 
 int layer_plan(Context& context) {
@@ -24,7 +26,10 @@ int layer_plan(Context& context) {
     // no VRAM of its own and this reserve is zero.  Only without a profile to fill a cache from do the buffers take a reserve, and then this estimate stands in for buffers that cannot be
     // priced exactly yet because the sessions do not exist.  `plan_lend` uses the exact `Prefill::bytes_needed` as
     // soon as it can.
-    const bool pf_borrow = !o.expert_profile.empty();   // (a dense model has no profile and no cache to borrow from)
+    // --loop lends no cache slot (its decode windows need every expert resident, between a prompt's chunks too): the prompt
+    // path keeps buffers of its own, reserved below, in chunks of 4096 at most
+    const bool pf_borrow = !o.expert_profile.empty() && o.loop_path.empty();   // (a dense model has no profile and no cache to borrow from)
+    if (!o.loop_path.empty()) o.prefill_chunk = std::min<int64_t>(o.prefill_chunk, 4096);
     // From 1024-token chunks the prompt path also holds a ring of whole expert blobs, which a split without borrowing
     // books here (without it the cards would fill and the draft head no longer fit).
     const int64_t split_ring_mib =
