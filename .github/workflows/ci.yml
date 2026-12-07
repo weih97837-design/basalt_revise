@@ -160,7 +160,7 @@ jobs:
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DWERROR="$WERROR"
-          -DBASALT_MODELS=all
+          -DBASALT_MODELS=qwen4exp
           -DBUILD_TESTING=ON
           -DCMAKE_CUDA_ARCHITECTURES=${{ runner.arch == 'ARM64' && '121' || '120' }}
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
@@ -226,7 +226,8 @@ jobs:
   # A build of one model compiles and tests none of the others (-DBASALT_MODELS).
   build-single-model:
     needs: changes
-    if: needs.changes.outputs.native == 'true' && needs.changes.outputs.models != '[]'
+    # this fork builds qwen4exp only, which build-test covers (off, not removed, so upstream merges stay clean)
+    if: false
     strategy:
       fail-fast: false
       matrix:
