@@ -40,6 +40,22 @@ struct KvHostPools {
     uint8_t* v_q4 = nullptr;
     uint8_t* k_q80 = nullptr;     ///< k8v5 mode (kv_k8v5.hpp): block_q8_0_kv K + block_q5_1_kv V
     uint8_t* v_q51 = nullptr;
+    /// C2B/C3B/C4B (kv_seal.hpp). `seal_bits` 0: not used. Otherwise the FP16 `k_pool`/`v_pool` above are DEVICE
+    /// memory holding only the dense blocks - the first `sink_blocks` and a ring of `ring_blocks` - and the blocks of
+    /// the cells [sink, *sealed) are in `store`, compressed.
+    int32_t seal_bits = 0;
+    int32_t sink_blocks = 0, ring_blocks = 0;
+    uint8_t* store = nullptr;               ///< [seal block][kv_head][K, V] x seal::block_bytes(bits)
+    int32_t* sealed = nullptr;              ///< (1,) device: the first cell not yet sealed
+    const float* codebook = nullptr;
+    const int8_t* signs = nullptr;
+    /// The block of the copy that holds logical block `b`.
+#ifdef __CUDACC__
+    __host__ __device__
+#endif
+    long long dense_block(long long b) const {
+        return ring_blocks == 0 || b < sink_blocks ? b : sink_blocks + (b - sink_blocks) % ring_blocks;
+    }
     bool present() const { return k_pool != nullptr || k_q != nullptr || k_q4 != nullptr || k_q80 != nullptr; }
 };
 

@@ -921,7 +921,11 @@ __global__ void kv_append_kernel(const KT* __restrict__ K, const KT* __restrict_
     if (k_pool != nullptr) {
         const uint16_t h = hf(x);
         if (page >= 0) (is_v ? v_pool : k_pool)[row * 256 + d] = h;
-        if (host.k_pool != nullptr) (is_v ? host.v_pool : host.k_pool)[row_id * 256 + d] = h;
+        // a compressed cache's copy is a ring: only the chunk's last ring cells (the others are sealed from `stage`)
+        if (host.k_pool != nullptr && (host.ring_blocks == 0 || t + (int64_t) host.ring_blocks * page_size >= gridDim.x)) {
+            const int64_t host_row = (host.dense_block(pos / page_size) * 2 + kvh) * page_size + pos % page_size;
+            (is_v ? host.v_pool : host.k_pool)[host_row * 256 + d] = h;
+        }
         if (stage.k_pool != nullptr) (is_v ? stage.v_pool : stage.k_pool)[row_id * 256 + d] = h;
         return;
     }

@@ -137,7 +137,7 @@ __global__ void kv_append_kernel(uint16_t* __restrict__ k_pool, uint16_t* __rest
         v_pool[row * head_dim + d] = f16_from_f32(vcur[i]);
     }
     if (host.k_pool != nullptr) {
-        const long long row = ((pos / page_size) * kv_heads + h) * page_size + (pos % page_size);
+        const long long row = (host.dense_block(pos / page_size) * kv_heads + h) * page_size + (pos % page_size);
         host.k_pool[row * head_dim + d] = f16_from_f32(kcur[i]);
         host.v_pool[row * head_dim + d] = f16_from_f32(vcur[i]);
     }

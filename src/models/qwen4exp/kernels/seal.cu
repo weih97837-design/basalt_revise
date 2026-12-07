@@ -81,7 +81,8 @@ __device__ __forceinline__ void seal_fwht256(float* x) {
 __global__ void __launch_bounds__(256)
 seal_mean_kernel(const float* __restrict__ x,
                  const int8_t* __restrict__ signs,
-                 uint8_t* __restrict__ out, int b) {
+                 uint8_t* __restrict__ out, int b, const int32_t* gates, int blocks_per_gate) {
+    if (gates != nullptr && gates[blockIdx.x / blocks_per_gate] == 0) return;
     extern __shared__ float sh[];
     float* rows = sh;  // 16 * 256 floats
 
@@ -186,7 +187,8 @@ seal_viterbi_kernel(const float* __restrict__ x,
                     const int8_t* __restrict__ signs,
                     const uint8_t* __restrict__ in,
                     const float* __restrict__ cb,
-                    uint8_t* __restrict__ out) {
+                    uint8_t* __restrict__ out, const int32_t* gates, int blocks_per_gate) {
+    if (gates != nullptr && gates[(blockIdx.x >> 4) / blocks_per_gate] == 0) return;
     constexpr int b = B;
     constexpr int SH = SEAL_L - b;
     constexpr int S = 1 << SH;
@@ -407,7 +409,7 @@ void seal_set_viterbi_attr() {
 // ---------------------------------------------------------------------------
 
 void seal_encode_blocks(const float* x, int n_blocks, int b, const float* cb,
-                        const int8_t* signs, uint8_t* out, void* stream) {
+                        const int8_t* signs, uint8_t* out, void* stream, const int32_t* gates, int blocks_per_gate) {
     if (n_blocks <= 0) return;
     if (b < 2 || b > 4)
         throw std::runtime_error("basalt seal: unsupported bit width");
@@ -416,7 +418,7 @@ void seal_encode_blocks(const float* x, int n_blocks, int b, const float* cb,
     const size_t mean_smem =
         static_cast<size_t>(SEAL_BLOCK) * SEAL_D * sizeof(float);
 
-    seal_mean_kernel<<<n_blocks, SEAL_D, mean_smem, st>>>(x, signs, out, b);
+    seal_mean_kernel<<<n_blocks, SEAL_D, mean_smem, st>>>(x, signs, out, b, gates, blocks_per_gate);
     seal_check_last("seal_mean_kernel launch");
 
     seal_set_viterbi_attr();
@@ -427,15 +429,15 @@ void seal_encode_blocks(const float* x, int n_blocks, int b, const float* cb,
     switch (b) {
         case 2:
             seal_viterbi_kernel<2><<<grid, SEAL_D, vit_smem, st>>>(
-                x, signs, out, cb, out);
+                x, signs, out, cb, out, gates, blocks_per_gate);
             break;
         case 3:
             seal_viterbi_kernel<3><<<grid, SEAL_D, vit_smem, st>>>(
-                x, signs, out, cb, out);
+                x, signs, out, cb, out, gates, blocks_per_gate);
             break;
         default:
             seal_viterbi_kernel<4><<<grid, SEAL_D, vit_smem, st>>>(
-                x, signs, out, cb, out);
+                x, signs, out, cb, out, gates, blocks_per_gate);
             break;
     }
     seal_check_last("seal_viterbi_kernel launch");

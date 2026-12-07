@@ -21,6 +21,14 @@ A block of one head and role: 16 codes, 16 scales, a 144-byte mean record (1200 
   ring, or decodes them (inverse rotation, INT8) from the store. The attention kernels do not change, solo or batch.
 - The prompt path decodes a layer into its staging pool and encodes the chunk's blocks behind the window.
 
+## Open: the slot pool's fixed cost (10 QSA layers, FP16 slots, per sequence)
+A slot page is 8,192 B (4 cells, 2 heads, K and V). Per sequence: about 80 MiB with one-query windows (the 1,024-page
+floor), about 240 MiB with six-query windows (spec 5), plus 13 MiB of dense ring and sink. C2B saves 2,760 B a token
+over NVFP4, so it only comes out ahead past about 35 K and 96 K tokens a sequence.
+The alternative: decode the trellis codes inside the attention kernels, as the NVFP4 read does (rotate the query with
+the same signs and H, rotate the output back). No slots and no residency map: ahead past about 5 K tokens.
+Integration waits for this choice. The codec, the dense ring addressing and the gated encoder serve both.
+
 ## Steps
 1. Codec and CPU tests (CI).                       <- this step
 2. CUDA encode and decode kernels, GPU parity test against 1.
