@@ -861,14 +861,10 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
                                 : c.take_bytes(basalt::kernels::kv_seal_store_bytes(s, st.seal_bits, max_cells));
         st.host.store_stride = (int64_t) seal_stride;
         st.host.sealed = c.take<int32_t>(1);
-        float* codebook = c.take<float>(basalt::kernels::seal::CODEBOOK);
-        st.host.codebook = codebook;
+        st.host.codebook = c.take<float>(basalt::kernels::seal::CODEBOOK);
         st.seal_scratch = c.take_bytes(basalt::kernels::kv_seal_scratch_bytes(s, st.seal_bits, 1));
-        float table[basalt::kernels::seal::CODEBOOK] = {};
-        basalt::kernels::seal::build_codebook(table);
-        basalt::core::device_copy(codebook, table, sizeof(table), cudaMemcpyHostToDevice);
-        cudaMemsetAsync(st.page_table, 0xFF, (size_t) pages * 4, nullptr);   // no slot pool: the slot writes are skipped
-        basalt::kernels::kv_seal_reset(st.host, nullptr);
+        // the codebook, the page table and the sealed count are written by qsa_state_zero: a lazy slot's state has no
+        // memory yet (its range is mapped when it first takes a request, before it is zeroed)
     } else if (p.mode != 0) {
         const uint64_t hrows = (uint64_t) pages * s.n_head_kv * s.page_size;
         const uint64_t bytes = (uint64_t) pages * basalt::kernels::kv_block_bytes(s, qsa_kv_format(st)) + 4 * 256;
@@ -988,7 +984,16 @@ void qsa_state_zero(const QsaState& st, const ModelGeometry& g, void* stream) {
     // conversation): no reader names a cell before this sequence has written it, and a block copied in whole
     // carries the unwritten cells past the end, which nothing reads.
     if (st.kv_mode == 1) basalt::kernels::kv_stream_reset(st.map, stream);
-    if (st.kv_mode == 3) basalt::kernels::kv_seal_reset(st.host, stream);
+    if (st.kv_mode == 3) {
+        static const std::vector<float> codebook = [] {
+            std::vector<float> t(basalt::kernels::seal::CODEBOOK);
+            basalt::kernels::seal::build_codebook(t.data());
+            return t;
+        }();
+        cudaMemcpyAsync((void*) st.host.codebook, codebook.data(), codebook.size() * 4, cudaMemcpyHostToDevice, cs);
+        cudaMemsetAsync(st.page_table, 0xFF, (size_t) st.n_pages * 4, cs);   // no slot pool: the slot writes are skipped
+        basalt::kernels::kv_seal_reset(st.host, stream);
+    }
     cudaMemsetAsync(st.idx_tail, 0, (size_t) (s.idx_block - 1) * s.idx_dim * 4, cs);
     cudaMemsetAsync(st.idx_dead, 0, (size_t) s.idx_dim * sizeof(basalt::kernels::IdxKey), cs);
     // elastic: the pooled rows of the backed pages and the spare rows past them (mapping more zeroes the rest)
