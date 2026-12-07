@@ -172,8 +172,37 @@ __global__ void mixer_finish(const float* __restrict__ delta, const float* __res
     }
 }
 
-// Y[T][N] = X[T][K] W[N][K]^T, FP32, 64 x 64 tiles over K in steps of 16
+// Y[T][N] = X[T][K] W[N][K]^T, FP32, for the decode windows' few rows, where the tiled kernel below has only N / TN
+// blocks (two, for a rank of 128) to walk the whole K.  Each output value is one dot product: a block of its own when
+// K is long (the down projections), a warp when it is short (the up projections).  Fixed summation order.
+__global__ void dot_long(const float* __restrict__ X, const float* __restrict__ W, float* __restrict__ Y, int N, int K) {
+    __shared__ float part[THREADS / 32];
+    const int nn = blockIdx.x;
+    const int64_t t = blockIdx.y;
+    const float* x = X + t * K;
+    const float* w = W + (int64_t) nn * K;
+    float acc = 0.0f;
+    for (int k = threadIdx.x; k < K; k += THREADS) acc = fmaf(x[k], w[k], acc);
+    acc = block_sum(acc, part);
+    if (threadIdx.x == 0) Y[t * N + nn] = acc;
+}
+__global__ void dot_short(const float* __restrict__ X, const float* __restrict__ W, float* __restrict__ Y, int N, int K) {
+    const int nn = blockIdx.x * (THREADS / 32) + threadIdx.x / 32, lane = threadIdx.x & 31;
+    if (nn >= N) return;
+    const int64_t t = blockIdx.y;
+    const float* x = X + t * K;
+    const float* w = W + (int64_t) nn * K;
+    float acc = 0.0f;
+    for (int k = lane; k < K; k += 32) acc = fmaf(x[k], w[k], acc);
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) acc += __shfl_xor_sync(0xffffffffu, acc, o);
+    if (lane == 0) Y[t * N + nn] = acc;
+}
+
+// the same product for a prompt chunk's many rows: 64 x 64 tiles over K in steps of 16
 constexpr int TM = 64, TN = 64, TK = 16;
+constexpr int64_t kTiledRows = 256;   // from this many rows on
+constexpr int kLongK = 1024;          // from this K on, a block per output value
 __global__ void __launch_bounds__(256) gemm_nt(const float* __restrict__ X, const float* __restrict__ W,
                                                float* __restrict__ Y, int64_t T, int N, int K) {
     __shared__ float xs[TK][TM + 1];
@@ -216,8 +245,15 @@ __global__ void __launch_bounds__(256) gemm_nt(const float* __restrict__ X, cons
 }
 
 void gemm(const float* X, const float* W, float* Y, int64_t T, int N, int K, cudaStream_t s) {
-    const dim3 grid((unsigned) ((N + TN - 1) / TN), (unsigned) ((T + TM - 1) / TM));
-    gemm_nt<<<grid, 256, 0, s>>>(X, W, Y, T, N, K);
+    if (T >= kTiledRows) {
+        const dim3 grid((unsigned) ((N + TN - 1) / TN), (unsigned) ((T + TM - 1) / TM));
+        gemm_nt<<<grid, 256, 0, s>>>(X, W, Y, T, N, K);
+    } else if (K >= kLongK) {
+        dot_long<<<dim3((unsigned) N, (unsigned) T), THREADS, 0, s>>>(X, W, Y, N, K);
+    } else {
+        const dim3 grid((unsigned) ((N + THREADS / 32 - 1) / (THREADS / 32)), (unsigned) T);
+        dot_short<<<grid, THREADS, 0, s>>>(X, W, Y, N, K);
+    }
 }
 
 void check(const char* what) {
