@@ -28,6 +28,23 @@ page that shows requests, slots, hardware and logs.
 - **Coming back to a conversation.** Switching back to an earlier conversation reuses its cache, even after other
   conversations ran in between.
 
+## QuarkKV against an NVFP4 KV cache
+
+Both columns are formats of the **KV cache**; the model weights are NVFP4 either way. Measured on an RTX 5090 with
+40,000-token documents, one English and one Chinese.
+
+| | NVFP4 KV | QuarkKV |
+|---|---:|---:|
+| Bits per stored value, scales included | 4.5 | keys 3.3, values 2.3 |
+| VRAM per token of context | 6.4 KB | **4.5 KB** (30% less) |
+| Prompt reading | 19,300 tokens/s | **21,700 tokens/s** (12% faster) |
+| Decoding | **about 5% faster** | |
+| Same next token as with an FP16 KV cache, continuing the text (English / Chinese) | 95.2% / 91.3% | **96.0% / 91.9%** |
+| The same, on passages repeated from far back (English / Chinese) | **99.6%** / 99.0% | 99.2% / **99.3%** |
+
+The two accuracy rows are close enough to call the formats on a par: QuarkKV's gain is the memory. A release offers
+QuarkKV only; the NVFP4 column and the FP16 reference were measured with a test build.
+
 ## Speed
 
 Measured on an RTX 5090 with QuarkKV:
