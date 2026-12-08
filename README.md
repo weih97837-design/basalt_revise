@@ -83,6 +83,19 @@ Measured on an RTX 5090 with the C2B cache:
 The server listens on 127.0.0.1. Open `http://127.0.0.1:8080` for the monitor page, or point any OpenAI- or
 Anthropic-compatible client at it.
 
+### How much context fits on an RTX 5090 (32 GB)
+
+The total context, over all slots, is what uses VRAM. With `kv` set to `c2b`, about 2M tokens in total fit after the model
+is loaded (about 9 GiB of KV), so any of these works:
+
+| `max-running` | `max-context` | KV in VRAM |
+|---|---|---|
+| 8 | 262,144 (256K) | about 9 GiB |
+| 4 | 524,288 (512K) | about 9 GiB |
+| 2 | 1,048,576 (1M) | about 9 GiB |
+
+The 8 × 256K setup is the one we tested. 1M is the model's native context and the most `max-context` takes.
+
 ### Settings worth knowing
 
 | Setting | What it does |
