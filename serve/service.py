@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Iterator
 
 from serve.engine.errors import EngineDied, EngineError, EngineSilent, EngineStartError, EngineStarting, EngineStuck, GpuBusy, ModelBusy, WakeBlocked
-from serve.engine.console import engine_facts, hardware_view
+from serve.engine.console import disk_cache_view, engine_facts, hardware_view
 from serve.engine.mock import Engine
 from serve.api.grammar import GPROMPT_KEY, REQUEST_KEY as GRAMMAR_KEY
 from serve.api.logit_bias import REQUEST_KEY as BIAS_KEY
@@ -1178,7 +1178,9 @@ class Service:
                 "experts_map": console.expert_map() if console is not None else None,
                 "gaps": console.gaps() if console is not None else None,
                 "totals": totals, "conversation": dict(getattr(self.engine, "conversation", None) or {}),
-                "hardware": hardware_view(tel["now"], tel["static"], info, cards, l3), "hardware_static": tel["static"],
+                "hardware": {**hardware_view(tel["now"], tel["static"], info, cards, l3),
+                             "disk_cache": disk_cache_view((getattr(self.engine, "spawn", None) or (None, None))[1])},
+                "hardware_static": tel["static"],
                 "history": tel["history"]}
 
     def prom_snapshot(self) -> dict:

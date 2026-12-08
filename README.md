@@ -1,114 +1,105 @@
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/basalt-lockup-dark.png"><img src="assets/basalt-lockup-light.png" alt="Basalt" width="480"></picture></p>
+<p align="center"><img src="assets/pellet-mark.svg" alt="Pellet" width="96"></p>
 
-Basalt is a local inference engine for large language models: **Qwen3.8-Flash-Next**, **DeepSeek-V4.1-Flash**, **Qwen3.8-27B**, **Qwen4-35B-A3B**, **Qwen3.6-35B-A3B**, **Hy4-flash**, **Inkling 2 Mini**, **ERNIE-5.5-Flash**, **Gemma 4** and **GLM-5.3-Flash**. It runs
-on an NVIDIA Blackwell GPU (sm_120) on Linux and Windows x64, and on the DGX Spark (GB10, Arm64), with what does not fit in VRAM
-(the experts of a mixture-of-experts model) in system RAM, and optionally on more GPUs. The server speaks the OpenAI and Anthropic APIs. Website: [basalt.jgulfo.com](https://basalt.jgulfo.com).
+<h1 align="center">Pellet</h1>
 
-<p align="center"><img src="docs/img/frontend.gif" alt="The Basalt web UI while a reply streams" width="720"></p>
+<p align="center">A local inference server for <b>Qwen4-35B-A3B</b> on Windows, built around a small, tightly packed KV cache.</p>
 
-**Help wanted:** spare Blackwell compute for testing? See [Contributing](CONTRIBUTING.md#other-ways-to-help).
+Pellet runs Qwen4-35B-A3B on one NVIDIA Blackwell GPU (compute capability 12.0, such as the RTX 5090) under Windows x64.
+The experts that do not fit in VRAM stay in system RAM. The server speaks the OpenAI and Anthropic APIs and has a web
+page that shows requests, slots, hardware and logs.
 
-Questions, help or just hanging out: join the [Discord](https://discord.gg/HMakYWw9G6).
+## What it does
 
-<p align="center">
-  <a href="https://github.com/sponsors/jesdga95"><img src="assets/donate/github.svg" height="44" alt="Sponsor on GitHub"></a>
-  <a href="https://ko-fi.com/jesdga"><img src="assets/donate/kofi.svg" height="44" alt="Support on Ko-fi"></a>
-  <a href="https://paypal.me/jesdga"><img src="assets/donate/paypal.svg" height="44" alt="Donate on PayPal"></a>
-</p>
+- **C2B compressed KV cache.** Keys and values are stored at about 3.6 KB a token, against 6.4 KB for NVFP4: 43% less
+  VRAM for the same context. Eight slots of 256K tokens need about 9 GiB instead of 14 GiB. In our tests the answers
+  match the uncompressed cache, including finding eight passwords hidden across a 256K context filled to 99%.
+- **Multi-slot serving.** Up to eight requests decode together, each in its own slot.
+- **A conversation cache on three tiers.** A conversation stays in VRAM while it runs, moves to RAM when the GPU needs
+  room, and goes to the SSD when the server stops. After a restart, the next turn of a 30K-token conversation is read
+  back from the SSD in well under 100 ms instead of being read again.
+- **Coming back to a conversation.** Switching back to an earlier conversation reuses its cache, even after other
+  conversations ran in between.
+
+## Speed
+
+Measured on an RTX 5090 with the C2B cache:
+
+| | |
+|---|---:|
+| Prompt reading, 40K tokens | about 22,500 tokens/s |
+| Decode, one request | about 425 tokens/s |
+| Decode, eight requests at once | about 1,300 tokens/s in all |
 
 ## Requirements
 
-- Linux x86-64 with AVX2, or Windows 10 1903+ x64, with an NVIDIA Blackwell GPU (compute capability 12.0) ([platforms](docs/platforms.md)).
-- Or a DGX Spark or another GB10 machine: Linux Arm64 with its integrated Blackwell GPU (12.1) ([Arm64](docs/arm64.md)).
-- Or an RTX Spark laptop: Windows on Arm with the N1X's integrated Blackwell GPU (12.1), built from source ([Arm64](docs/arm64.md#windows-on-arm)).
-- CUDA 13.
-- CMake 3.24+ and Ninja, GCC 13+ (Linux), Python 3.12+, and enough system RAM for the experts that do not fit in VRAM.
-- The prebuilt Linux archives need glibc 2.38 and a libstdc++ with `GLIBCXX_3.4.32` (GCC 13's), so they do not run on Ubuntu 22.04 (glibc 2.35). Build from source or use the container image there ([platforms](docs/platforms.md#release-archives)).
+- Windows 10 1903 or later, x64.
+- An NVIDIA Blackwell GPU (compute capability 12.0) and a driver for CUDA 13.
+- Python 3.12 or later.
+- Enough system RAM for the experts that do not fit in VRAM.
 
 ## Quick start
 
-Prebuilt Linux (x64 and Arm64) and Windows archives are attached to each [release](https://github.com/jesdga95/basalt/releases) ([what they need](docs/platforms.md#release-archives)); otherwise build from source:
+1. Download `pellet-<version>-windows-x64.zip` from the [releases](https://github.com/weih97837-design/basalt_revise/releases)
+   and unpack it.
+2. Install the server's Python packages:
 
-```sh
-git clone https://github.com/jesdga95/basalt && cd basalt
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS=all
-cmake --build build                     # bin/basalt, bin/basalt-bench, bin/basalt-probe, bin/basalt-vision
-                                        # Windows: from an x64 VS 2022 prompt ([platforms](docs/platforms.md#building-on-windows))
-                                        # Ninja runs one compile a CPU thread; another generator: [building](docs/building.md#the-generator)
-                                        # -DBASALT_MODELS is required: all, or the ids of the models you want, such as -DBASALT_MODELS=qwen4exp ([building](docs/building.md#building-only-some-models))
-pip install -r requirements.txt
-hf download jesdga/Qwen3.8-Flash-Next-Basalt Qwen3.8-FN-NVFP4-DQ6_K.basalt --local-dir models
-```
+   ```powershell
+   pip install -r requirements.txt
+   ```
 
-Put the settings in `basalt_config.json`:
+3. Download the [Qwen4-35B-A3B model pack](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt) into a `models` folder.
+4. Write `pellet_config.json`, with `model` set to the pack file you downloaded:
 
-```json
-{
-  "version": 2,
-  "models": [{ "model": "models/Qwen3.8-FN-NVFP4-DQ6_K.basalt", "gpu": "0,1", "gpu-mode": "peer", "kv": "int8" }],
-  "engine": { "resident-experts": true },
-  "server": { "port": 8080 }
-}
-```
+   ```json
+   {
+     "version": 2,
+     "models": [{
+       "alias": "qwen4-35b-a3b",
+       "model": "models/<the model pack file>",
+       "gpu": "0",
+       "kv": "c2b",
+       "max-context": 262144,
+       "max-running": 8
+     }],
+     "engine": {
+       "conversation-cache-mib": 2048,
+       "conversation-cache-disk-mib": 20000,
+       "conversation-cache-dir": "cache"
+     },
+     "server": { "port": 8080 }
+   }
+   ```
 
-```sh
-bin/basalt serve --config basalt_config.json
-```
+5. Start the server:
 
-The server listens on 127.0.0.1. Every setting: [configuration](docs/configuration/index.md). More examples:
-[example configurations](docs/configuration/examples.md).
+   ```powershell
+   bin\pellet.exe serve --config pellet_config.json
+   ```
 
-## Models
+The server listens on 127.0.0.1. Open `http://127.0.0.1:8080` for the monitor page, or point any OpenAI- or
+Anthropic-compatible client at it.
 
-| Model | Context | Drafter | Images | Pack | Precision |
-|---|---|---|---|---|---|
-| [Qwen3.8-Flash-Next](docs/models/qwen38-flash-next.md) | 262K, longer with YaRN | MTP | yes | [Hugging Face](https://huggingface.co/jesdga/Qwen3.8-Flash-Next-Basalt) | [precision](docs/precision/qwen38-flash-next.md) |
-| [DeepSeek-V4.1-Flash](docs/models/deepseek41.md) | 1M | DSpark | yes | [Hugging Face](https://huggingface.co/jesdga/DeepSeek-V4.1-Flash-1017-Basalt) | [precision](docs/precision/deepseek41.md) |
-| [Qwen3.8-27B](docs/models/qwen38-27b.md) | 262K | DFlash 2 | yes | [Hugging Face](https://huggingface.co/jesdga/Qwen3.8-27B-Basalt) | [precision](docs/precision/qwen38-27b.md) |
-| [Qwen4-35B-A3B](docs/models/qwen4-35b-a3b.md) | 1M | DFlash 2, MTP | yes | [Hugging Face](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt) | [precision](docs/precision/qwen4-35b-a3b.md) |
-| [Qwen3.6-35B-A3B](docs/models/qwen36-35b-a3b.md) | 262K | MTP | yes | [Hugging Face](https://huggingface.co/jesdga/Qwen3.6-35B-A3B-Basalt) | [precision](docs/precision/qwen36-35b-a3b.md) |
-| [Hy4-flash](docs/models/hy4-flash.md) | 1M | DFly2 | yes | [Hugging Face](https://huggingface.co/jesdga/Hy4-flash-Basalt) ([hybrids](docs/models/hy4-flash.md#community-hybrid-packs)) | [precision](docs/precision/hy4-flash.md) |
-| [Inkling 2 Mini](docs/models/inkling2.md) | 1M | DSpark | yes | [Hugging Face](https://huggingface.co/jesdga/Inkling-2-Mini-Basalt) | [precision](docs/precision/inkling2.md) |
-| [ERNIE-5.5-Flash](docs/models/ernie55.md) | 1M | DSpark | no | [Hugging Face](https://huggingface.co/florian862-art/ERNIE-5.5-Flash-Preview-Basalt) | [precision](docs/precision/ernie55.md) |
-| [Gemma 4](docs/models/gemma4.md) | 262K | assistant drafter | 26B A4B and 31B | [Hugging Face](https://huggingface.co/jesdga/Gemma-4-Basalt) | [precision](docs/precision/gemma4.md) |
-| [GLM-5.3-Flash](docs/models/glm-5-3-flash.md) | the pack's own | next-n, off by default | no | [convert from Unsloth's GGUFs](docs/models/glm-5-3-flash.md#pack) | [precision](docs/models/glm-5-3-flash.md#against-the-bf16-reference) |
+### Settings worth knowing
 
-Every model reads documents (PDF, text), and its drafter is on by default unless the table says otherwise.
+| Setting | What it does |
+|---|---|
+| `kv` | The KV cache format: `c2b` (compressed, the smallest) or `nvfp4`. |
+| `max-context` | The longest conversation a slot holds, in tokens. |
+| `max-running` | How many requests decode at once (the slots). |
+| `conversation-cache-mib` | RAM for conversations that left the GPU. |
+| `conversation-cache-disk-mib`, `conversation-cache-dir` | SSD space and folder for conversations kept across restarts. `0` turns the SSD tier off. |
 
-All models compared, with each one's context limit, flags and cards: [models](docs/models/index.md).
+## Building from source
 
-## Video
-
-Qwen4-35B-A3B, Qwen3.8-Flash-Next and Qwen3.8-27B read video; DeepSeek, Hy4-flash, Inkling 2 Mini, ERNIE-5.5-Flash, Gemma 4 and GLM-5.3-Flash do not. A video is named like an image in a chat message, and needs
-`--vision` and FFmpeg on the machine. Flash-Next decodes frames on the GPU with NVDEC; the 27B decodes them on the CPU.
-How a request names a video, and the limits: [video](docs/running.md#video).
-
-## Documentation
-
-- **Run:** [running](docs/running.md), [configuration](docs/configuration/index.md), [models and the router](docs/configuration/models.md),
-  [sampling](docs/configuration/sampling.md), [image sources](docs/configuration/image-sources.md),
-  [documents](docs/configuration/documents.md),
-  [diagnostics](docs/configuration/diagnostics.md), [basalt-probe](docs/probe.md), [platforms](docs/platforms.md).
-- **Models:** [models](docs/models/index.md), [Flash-Next](docs/models/qwen38-flash-next.md), [DeepSeek](docs/models/deepseek41.md),
-  [Qwen3.8-27B](docs/models/qwen38-27b.md), [Qwen4-35B-A3B](docs/models/qwen4-35b-a3b.md), [Qwen3.6-35B-A3B](docs/models/qwen36-35b-a3b.md), [Hy4-flash](docs/models/hy4-flash.md), [Inkling 2 Mini](docs/models/inkling2.md),
-  [ERNIE-5.5-Flash](docs/models/ernie55.md), [Gemma 4](docs/models/gemma4.md),
-  [the `.basalt` file](docs/model-file.md), [file format changes](docs/basalt-file-changelog.md).
-- **Quality:** [precision](docs/precision/index.md), [method](docs/precision/quality-suite.md).
-- **Build and develop:** [building](docs/building.md), [adding a model](docs/architecture/adding-a-model.md), [community runs](docs/community.md),
-  [changelog](docs/changelog/index.md), [contributing](CONTRIBUTING.md).
+See [building](docs/building.md). Release builds include only the Qwen4 engine for Windows x64.
 
 ## Credits
 
-- **Code:** [Strata](https://github.com/Niko1221/Strata), the project Basalt forks (MIT); [Infernix](https://github.com/Wallawalla47/Infernix)
-  (Ian Ranson and contributors, Apache-2.0), whose kernels are adapted; [ggml and llama.cpp](https://github.com/ggml-org/llama.cpp)
-  (MIT); and [NInfer](https://github.com/Neroued/ninfer) (Neroued and contributors, Apache-2.0), whose FP8, int8 and expert
-  kernels are adapted. Licences: [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
-- **Models:** [Qwen](https://huggingface.co/Qwen), [DeepSeek](https://huggingface.co/deepseek-ai), [Tencent](https://huggingface.co/tencent) (Hy4-flash), Thinking Machines Lab (Inkling 2 Mini), [Baidu](https://huggingface.co/baidu) (ERNIE-5.5-Flash) and [Google](https://huggingface.co/google) (Gemma 4), under the licences on their cards;
-  [Unsloth](https://huggingface.co/unsloth)'s GGUFs; [NVIDIA](https://huggingface.co/nvidia)'s NVFP4 checkpoints;
-  [QUASAR-QAT](https://huggingface.co/QUASAR-QAT/Qwen3.8-27B-QUASAR-NVFP4)'s NVFP4 27B (Apache-2.0); [z-lab](https://huggingface.co/z-lab/Qwen3.8-27B-DFlash2)'s DFlash 2 drafter.
-
-Thank you to everyone who has [contributed](https://github.com/jesdga95/basalt/graphs/contributors) or
-[sponsored](https://github.com/sponsors/jesdga95) the project.
+Pellet is a fork of an MIT-licensed project; the original copyright notice is kept in [LICENSE](LICENSE). It also
+adapts code from [Strata](https://github.com/Niko1221/Strata) (MIT), [Infernix](https://github.com/Wallawalla47/Infernix)
+(Apache-2.0), [ggml and llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) and
+[NInfer](https://github.com/Neroued/ninfer) (Apache-2.0); their licences are in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
+The model is [Qwen](https://huggingface.co/Qwen)'s Qwen4-35B-A3B, under the licence on its card.
 
 ## License
 

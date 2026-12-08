@@ -16,9 +16,13 @@
 from __future__ import annotations
 
 import collections
+import os
 import re
+import shutil
 import threading
 import time
+
+from serve.engine.flags import flag_value
 
 LINES = ("XSLOT ", "XMAP ", "XGAP ")
 HISTORY = 60            # seconds of tokens per window kept per slot
@@ -381,3 +385,38 @@ def hardware_view(now: dict, static: dict, info: dict, cards: dict, l3: list[lis
         experts = min(used, int(info.get("ram_experts_mib") or 0) << 20)
         hw["ram_parts"] = {"experts": experts, "page_cache": cached, "other": used - experts}
     return hw
+
+
+_DISK_SEEN: dict = {}   # directory -> (monotonic time, view): the disk tier is walked at most every DISK_WALK_S
+DISK_WALK_S = 5.0
+
+
+def disk_cache_view(args: list[str] | None) -> dict | None:
+    """The conversation cache's disk tier for the Hardware tab: the bytes of its files, their count, the budget the engine
+    was given (--conversation-cache-disk-mib) and the volume's free and total bytes. None when the tier is off."""
+    args = list(args or [])
+    where = flag_value(args, "--conversation-cache-dir")
+    budget = flag_value(args, "--conversation-cache-disk-mib") or "0"
+    if not where or not budget.isdigit() or int(budget) <= 0:
+        return None
+    now = time.monotonic()
+    seen = _DISK_SEEN.get(where)
+    if seen is not None and now - seen[0] < DISK_WALK_S:
+        return seen[1]
+    used = files = 0
+    for top, _dirs, names in os.walk(where):
+        for name in names:
+            try:
+                used += os.stat(os.path.join(top, name)).st_size
+                files += 1
+            except OSError:
+                pass
+    free = total = None
+    try:
+        du = shutil.disk_usage(where)
+        free, total = du.free, du.total
+    except OSError:
+        pass
+    view = {"used": used, "files": files, "budget": int(budget) << 20, "volume_free": free, "volume_total": total}
+    _DISK_SEEN[where] = (now, view)
+    return view
