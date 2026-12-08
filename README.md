@@ -32,9 +32,13 @@ Both columns are formats of the **KV cache**; the model weights are NVFP4 either
 | Decoding | **about 5% faster** | |
 | Same next token as with an FP16 KV cache, continuing the text (English / Chinese) | 95.2% / 91.3% | **96.0% / 91.9%** |
 | The same, on passages repeated from far back (English / Chinese) | **99.6%** / 99.0% | 99.2% / **99.3%** |
+| KL divergence from the FP16 KV cache's output, continuing the text (English / Chinese) | 0.021 / 0.032 | **0.020 / 0.030** |
+| The same, on passages repeated from far back (English / Chinese) | **0.0041** / 0.018 | 0.0059 / **0.013** |
 
-The two accuracy rows are close enough to call the formats on a par: QuarkKV's gain is the memory. A release offers
-QuarkKV only; the NVFP4 column and the FP16 reference were measured with a test build.
+A lower KL divergence is closer to FP16. The accuracy rows are close enough to call the formats on a par: QuarkKV's
+gain is the memory. The engine computes a prompt on other kernels for an FP16 cache than for these two, so part of each
+distance from FP16 is not compression: read the columns against each other. A release offers QuarkKV only; the NVFP4
+column and the FP16 reference were measured with a test build.
 
 ## What it does
 
