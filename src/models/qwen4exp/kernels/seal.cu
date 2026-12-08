@@ -31,10 +31,10 @@ constexpr int SEAL_CODEBOOK = 1024;
 constexpr int SEAL_RECORD_BYTES = 144;
 
 // dynamic shared memory of the Viterbi kernel:
-//   cost0[256] + cost1[256] + work[256] floats, codebook[1024] floats,
+//   cost0[256] + cost1[256] + work[256] + residual[256] floats, codebook[1024] floats,
 //   backpointers 256*256 uint8, code scratch 128 uint8
 constexpr size_t SEAL_VITERBI_SMEM =
-    3 * 256 * sizeof(float) + SEAL_CODEBOOK * sizeof(float) +
+    4 * 256 * sizeof(float) + SEAL_CODEBOOK * sizeof(float) +
     SEAL_D * 256 * sizeof(uint8_t) + 128 * sizeof(uint8_t);
 
 inline void seal_check(cudaError_t err, const char* what) {
@@ -202,7 +202,8 @@ seal_viterbi_kernel(const float* __restrict__ x,
     float* cost0 = reinterpret_cast<float*>(smem);
     float* cost1 = cost0 + SEAL_D;
     float* work = cost1 + SEAL_D;
-    float* cbs = work + SEAL_D;
+    float* res = work + SEAL_D;   // the residual: every scale try divides it again
+    float* cbs = res + SEAL_D;
     unsigned char* bp = reinterpret_cast<unsigned char*>(cbs + SEAL_CODEBOOK);
     unsigned char* codebuf = bp + SEAL_D * 256;
 
@@ -253,86 +254,100 @@ seal_viterbi_kernel(const float* __restrict__ x,
     float rho = sqrtf(var);
     if (!(rho > 1e-12f)) rho = 1e-12f;
 
-    const uint16_t sc = seal::to_bf16(rho * (seal::scale_gain(b) * 0.5f));
-    const float a = seal::from_bf16(sc);
-
     uint8_t* code = out + bb + static_cast<size_t>(trow) *
                                    static_cast<size_t>(CBN);
+
+    res[tid] = work[tid];
+
+    // as seal::encode_block: every scale try codes the row; the one with the smallest error stays in codebuf
+    uint16_t best_sc = 0;
+    float best_err = 0.0f;
+    for (int k = 0; k < seal::SCALE_TRIES; ++k) {
+        const uint16_t sc = seal::to_bf16(rho * (seal::scale_gain(b) * 0.5f * seal::scale_try(k)));
+        const float a = seal::from_bf16(sc);
+        if (a == 0.0f) break;
+
+        __syncthreads();   // every thread read the whole row before: no write before all have
+        work[tid] = res[tid] / a;
+        __syncthreads();
+
+        // two passes, as seal::encode_row: the seam state first, then the closed search from and to it
+        float* cur = cost0;
+        float* nxt = cost1;
+
+        auto step = [&](int i, float zd) {
+            if (tid < S) {
+                const int base = (tid << b) & (S - 1);
+                const int hi = (tid >> CB) << SH;
+                float best = 1e30f;
+                int bestps = 0;
+#pragma unroll
+                for (int low = 0; low < NA; ++low) {
+                    const int ps = base | low;
+                    const float diff = zd - cbs[ps | hi];
+                    const float nc = __fadd_rn(cur[ps], __fmul_rn(diff, diff));
+                    if (nc < best) {
+                        best = nc;
+                        bestps = ps;
+                    }
+                }
+                nxt[tid] = best;
+                bp[i * 256 + tid] = static_cast<unsigned char>(bestps);
+            }
+            __syncthreads();
+            float* tmp = cur;
+            cur = nxt;
+            nxt = tmp;
+        };
+
+        if (tid < S) cur[tid] = 0.0f;
+        __syncthreads();
+        for (int i = 0; i < 2 * PAD; ++i) step(i, work[(i - PAD + SEAL_D) % SEAL_D]);
+
+        // lowest index among the minima, then back to the seam (every thread computes the same walk)
+        int st = 0;
+        for (int s = 1; s < S; ++s) {
+            if (cur[s] < cur[st]) st = s;
+        }
+        for (int i = 2 * PAD - 1; i >= PAD; --i) st = bp[i * 256 + st];
+        const int seam = st;
+        __syncthreads();   // pass 2 overwrites the backpointers just read
+
+        if (tid < S) cur[tid] = (tid == seam) ? 0.0f : 1e30f;
+        __syncthreads();
+        for (int t = 0; t < SEAL_D; ++t) step(t, work[t]);
+
+        const float err = __fmul_rn(__fmul_rn(a, a), cur[seam]);
+        if (k == 0 || err < best_err) {
+            best_err = err;
+            best_sc = sc;
+            if (tid == 0) {
+                for (int i = 0; i < CBN; ++i) codebuf[i] = 0;
+                for (int t = SEAL_D - 1; t >= 0; --t) {
+                    const int ach = st >> CB;
+                    const int base = b * t + SH;
+                    for (int j = 0; j < b; ++j) {
+                        if ((ach >> j) & 1) {
+                            const int p = (base + j) % NBITS;
+                            codebuf[p >> 3] = static_cast<unsigned char>(codebuf[p >> 3] | (1u << (p & 7)));
+                        }
+                    }
+                    st = bp[t * 256 + st];
+                }
+            }
+        }
+        __syncthreads();   // the next try overwrites the backpointers the walk read
+    }
 
     if (tid == 0)
         memcpy(out + bb + static_cast<size_t>(SEAL_BLOCK) *
                                    static_cast<size_t>(CBN) +
                         static_cast<size_t>(trow) * 2u,
-                    &sc, 2);
+                    &best_sc, 2);
 
-    if (a == 0.0f) {
+    if (best_sc == 0) {
         for (int i = tid; i < CBN; i += 256) code[i] = 0;
         return;
-    }
-
-    __syncthreads();   // every thread read the whole row for the statistics: no write before all have
-    work[tid] = work[tid] / a;
-    __syncthreads();
-
-    // two passes, as seal::encode_row: the seam state first, then the closed search from and to it
-    float* cur = cost0;
-    float* nxt = cost1;
-
-    auto step = [&](int i, float zd) {
-        if (tid < S) {
-            const int base = (tid << b) & (S - 1);
-            const int hi = (tid >> CB) << SH;
-            float best = 1e30f;
-            int bestps = 0;
-#pragma unroll
-            for (int low = 0; low < NA; ++low) {
-                const int ps = base | low;
-                const float diff = zd - cbs[ps | hi];
-                const float nc = __fadd_rn(cur[ps], __fmul_rn(diff, diff));
-                if (nc < best) {
-                    best = nc;
-                    bestps = ps;
-                }
-            }
-            nxt[tid] = best;
-            bp[i * 256 + tid] = static_cast<unsigned char>(bestps);
-        }
-        __syncthreads();
-        float* tmp = cur;
-        cur = nxt;
-        nxt = tmp;
-    };
-
-    if (tid < S) cur[tid] = 0.0f;
-    __syncthreads();
-    for (int i = 0; i < 2 * PAD; ++i) step(i, work[(i - PAD + SEAL_D) % SEAL_D]);
-
-    // lowest index among the minima, then back to the seam (every thread computes the same walk)
-    int st = 0;
-    for (int k = 1; k < S; ++k) {
-        if (cur[k] < cur[st]) st = k;
-    }
-    for (int i = 2 * PAD - 1; i >= PAD; --i) st = bp[i * 256 + st];
-    const int seam = st;
-    __syncthreads();   // pass 2 overwrites the backpointers just read
-
-    if (tid < S) cur[tid] = (tid == seam) ? 0.0f : 1e30f;
-    __syncthreads();
-    for (int t = 0; t < SEAL_D; ++t) step(t, work[t]);
-
-    if (tid == 0) {
-        for (int i = 0; i < CBN; ++i) codebuf[i] = 0;
-        for (int t = SEAL_D - 1; t >= 0; --t) {
-            const int ach = st >> CB;
-            const int base = b * t + SH;
-            for (int j = 0; j < b; ++j) {
-                if ((ach >> j) & 1) {
-                    const int p = (base + j) % NBITS;
-                    codebuf[p >> 3] = static_cast<unsigned char>(codebuf[p >> 3] | (1u << (p & 7)));
-                }
-            }
-            st = bp[t * 256 + st];
-        }
     }
     __syncthreads();
 

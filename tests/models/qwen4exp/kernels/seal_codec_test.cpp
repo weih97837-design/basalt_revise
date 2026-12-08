@@ -196,6 +196,26 @@ static void test_block_mse() {
   }
 }
 
+// The scale tries are compared by what encode_row returns: the squared error of the codes it wrote.
+static void test_encode_cost() {
+  float cb[CODEBOOK];
+  build_codebook(cb);
+  std::mt19937 rng(77u);
+  std::normal_distribution<float> nd(0.0f, 2.0f);
+  for (int b = 2; b <= 4; ++b) {
+    float z[D];
+    for (float& v : z) v = nd(rng);
+    std::vector<uint8_t> code(code_bytes(b));
+    const double cost = encode_row(z, b, cb, code.data());
+    double err = 0.0;
+    for (int d = 0; d < D; ++d) {
+      const double e = double(z[d]) - cb[window(code.data(), d, b)];
+      err += e * e;
+    }
+    CHECK(std::fabs(cost - err) < 1e-3 * err, "encode_row returns the squared error of its path");
+  }
+}
+
 static void test_key_signs() {
   int8_t s[D];
   key_signs(s, 64);
@@ -222,6 +242,7 @@ static void test_quark_format() {
 
 int main() {
   test_quark_format();
+  test_encode_cost();
   test_key_signs();
   test_codebook();
   test_rotation();
