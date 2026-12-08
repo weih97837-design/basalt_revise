@@ -381,6 +381,10 @@ void Gemm::warm_ple_products(int64_t rows) {
     std::lock_guard<std::mutex> lk(mu);
     if (!done.insert({dev, rows}).second) return;
     pending.push_back(std::async(std::launch::async, [dev, rows, E, HD] {
+        // cublasCreate / cublasDestroy and cudaFree synchronize the whole context: this warm-up runs on a thread of
+        // its own while a slot's thread may be capturing its windows, so it holds the capture gate throughout
+        // (REPORT_C2B_10: slot 6's commit capture invalidated by this thread's cuCtxSynchronize on a new row count)
+        const basalt::core::DeviceGate gate;
         cudaSetDevice(dev);
         cublasHandle_t h = nullptr;
         cudaStream_t st = nullptr;
@@ -409,6 +413,7 @@ void Gemm::warm_ple_products(int64_t rows) {
 
 Gemm::~Gemm() {
     const core::OnDevice od(device_);
+    const basalt::core::DeviceGate gate;   // cublasDestroy and cudaFree synchronize the context
     if (handle_) cublasDestroy((cublasHandle_t) handle_);
     if (lt_) cublasLtDestroy((cublasLtHandle_t) lt_);
     if (!external_) {
