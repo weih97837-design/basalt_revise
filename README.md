@@ -28,6 +28,13 @@ page that shows requests, slots, hardware and logs.
 - **Coming back to a conversation.** Switching back to an earlier conversation reuses its cache, even after other
   conversations ran in between.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/quarkkv-logo-dark.png">
+    <img src="assets/quarkkv-logo.png" alt="QuarkKV" width="380">
+  </picture>
+</p>
+
 ## QuarkKV against an NVFP4 KV cache
 
 Both columns are formats of the **KV cache**; the model weights are NVFP4 either way. Measured on an RTX 5090 with
