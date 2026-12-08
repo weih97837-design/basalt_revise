@@ -1,5 +1,7 @@
 # The KV cache and the conversation cache
 
+<img src="../assets/quarkkv-icon.png" alt="QuarkKV" width="88" align="right">
+
 Densillion keeps two kinds of state for a conversation: the **KV cache**, which holds the keys and values of every token
 the model has read, and the **conversation cache**, which keeps whole conversations after their request ends so the
 next turn does not read them again.
