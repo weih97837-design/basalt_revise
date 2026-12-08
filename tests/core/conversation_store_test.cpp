@@ -315,6 +315,32 @@ int main() {
     }();
     const uint64_t id = 42;
     {
+        // a dropped conversation: its files go, and neither this store nor a fresh one matches it again
+        const std::string own = dir + "-drop";
+        std::vector<int32_t> p = ids;
+        p.push_back(1);
+        {
+            ConversationStore st;
+            st.set_row_cells(4);
+            std::string err;
+            CHECK(st.open(own, id, 1ull << 30, err));
+            SavedConversation copy = src;
+            CHECK(st.put(std::move(copy), 1ull << 30));
+            st.flush();
+            const auto m = st.best(p.data(), p.size(), {}, true);
+            CHECK(m.tokens == 10000);
+            st.drop(m);
+            CHECK(st.best(p.data(), p.size(), {}, true).tokens == 0);
+            CHECK(st.stats().dropped == 1);
+            st.drop(m);   // gone already: nothing to do
+            CHECK(st.stats().dropped == 1);
+        }
+        std::vector<basalt::platform::DirFile> left;
+        CHECK(basalt::platform::list_files(own, left));
+        CHECK(left.empty());
+        remove_dir(own);
+    }
+    {
         ConversationStore st;
         st.set_row_cells(4);
         std::string err;

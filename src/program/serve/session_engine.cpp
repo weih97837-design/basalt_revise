@@ -1210,6 +1210,8 @@ private:
         if (r.ok()) r = rt_.session().set_history(incoming->live.ids.data(), positions);
         if (!r.ok()) {
             basalt::log::warn("basalt serve", "conversation cache: restoring a parked conversation failed (%s); reading the prompt from the start", r.message.c_str());
+            // a file another build wrote: gone after this one try (RAM images are always this build's own)
+            if (!sized && from_disk) runtime_.disk.drop(on_disk);
             incoming.reset();
             runtime_.live.clear();
             runtime_.live_imgs.clear();

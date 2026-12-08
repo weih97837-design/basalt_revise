@@ -752,6 +752,18 @@ ConversationStore::Entry* ConversationStore::find_entry_locked(const Match& m) c
     return nullptr;
 }
 
+void ConversationStore::drop(const Match& m) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const Entry* ep = m.tokens > 0 ? find_entry_locked(m) : nullptr;
+    for (size_t i = 0; ep != nullptr && i < entries_.size(); ++i)
+        if (entries_[i].get() == ep) {
+            drop_locked(i);
+            ++stats_.dropped;
+            gc_locked(0);
+            break;
+        }
+}
+
 uint64_t ConversationStore::load_bytes(const Match& m) const {
     if (m.tokens <= 0) return 0;
     std::lock_guard<std::mutex> lk(mu_);

@@ -74,6 +74,10 @@ public:
     /// any check is deleted and false returned with `error`; the file stays otherwise (a later prompt may match it).
     bool load(const Match& m, SavedConversation& out, std::string& error);
 
+    /// Removes the conversation `m` matched: for one that reads back whole but does not fit this build or these
+    /// settings, so that no later prompt matches it again.
+    void drop(const Match& m);
+
     /// Queues `image` for writing; the writer thread owns it from here.  Files it supersedes (the same conversation
     /// a turn back) are dropped.  False when the queue is over its byte cap (nothing queued).
     bool put(SavedConversation&& image, uint64_t queue_cap);
