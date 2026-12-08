@@ -261,41 +261,38 @@
   function requestsPanel(M) {
     // the running requests come from their slots; the finished ones, newest first, from the history
     const running = arr(M.slots).map(obj).filter((s) => s.is_processing).map((s) => ({
-      time: s.started, path: s.path, slot: s.id, prompt_tokens: s.prompt_tokens, reused: s.reused,
+      time: s.started, client: s.client, slot: s.id, prompt_tokens: s.prompt_tokens, reused: s.reused,
       output_tokens: s.generated, decode_tok_s: s.state === "prefill" ? null : s.tok_s, reading: s.state === "prefill", live: true,
     }));
     const rows = running.concat(arr(M.requests).map(obj)).slice(0, Math.max(6, running.length));
+    const fact = (name, value) => "<span>" + name + " <b>" + value + "</b></span>";
 
+    // two lines each, wrapping as needed: nothing to scroll sideways to
     let body = "";
-    if (!rows.length) {
-      body = '<tr><td colspan="8" class="muted">No requests yet</td></tr>';
-    } else {
-      for (const r of rows) {
-        const status = r.live
-          ? '<span class="v-stt ' + (r.reading ? "v-stt-read" : "v-stt-run") + '"><span class="v-dot"></span>' + (r.reading ? "Reading" : "Running") + "</span>"
-          : '<span class="v-fin">' + esc(r.finish == null ? "-" : r.finish) + "</span>";
-        body +=
-          "<tr>" +
-          "<td>" + (UI.num(r.time) ? esc(clock(r.time)) : "-") + "</td>" +
-          '<td class="v-ep">' + esc(r.path == null ? "-" : r.path) + "</td>" +
-          "<td>" + (UI.num(r.slot) ? esc(r.slot) : "-") + "</td>" +
-          '<td class="v-n">' + dash(r.prompt_tokens, 0) + "</td>" +
-          '<td class="v-n">' + pctS(r.reused, r.prompt_tokens) + "</td>" +
-          '<td class="v-n">' + dash(r.output_tokens, 0) + "</td>" +
-          '<td class="v-n">' + dash(r.decode_tok_s, 0) + "</td>" +
-          "<td>" + status + "</td>" +
-          "</tr>";
-      }
+    for (const r of rows) {
+      const status = r.live
+        ? '<span class="v-stt ' + (r.reading ? "v-stt-read" : "v-stt-run") + '"><span class="v-dot"></span>' + (r.reading ? "Reading" : "Running") + "</span>"
+        : '<span class="v-fin">' + esc(r.finish == null ? "-" : r.finish) + "</span>";
+      body +=
+        '<div class="v-req">' +
+        '<div class="v-req-top">' +
+        '<span class="v-req-time">' + (UI.num(r.time) ? esc(clock(r.time)) : "-") + "</span>" +
+        '<span class="v-req-ip">' + esc(r.client == null ? "-" : r.client) + "</span>" +
+        '<span class="v-req-st">' + status + "</span>" +
+        "</div>" +
+        '<div class="v-req-facts">' +
+        fact("Slot", UI.num(r.slot) ? esc(r.slot) : "-") +
+        fact("Prompt", dash(r.prompt_tokens, 0)) +
+        fact("Reused", pctS(r.reused, r.prompt_tokens)) +
+        fact("Output", dash(r.output_tokens, 0)) +
+        fact("Tok/s", dash(r.decode_tok_s, 0)) +
+        "</div></div>";
     }
 
     return (
       '<div class="card v-pad">' +
       '<div class="v-h">Recent requests</div>' +
-      '<div class="v-scroll"><table class="v-table"><thead><tr>' +
-      "<th>Time</th><th>Endpoint</th><th>Slot</th>" +
-      '<th class="v-n">Prompt</th><th class="v-n">Reused</th><th class="v-n">Output</th><th class="v-n">Tok/s</th>' +
-      "<th>Status</th>" +
-      "</tr></thead><tbody>" + body + "</tbody></table></div>" +
+      (body || '<div class="v-note">No requests yet</div>') +
       "</div>"
     );
   }

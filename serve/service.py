@@ -1084,7 +1084,7 @@ class Service:
                    "prefill_done": 0, "reused": None, "ttft_s": None, "draft_len": None,
                    "ctx_used": held.get("ctx", 0), "drafts_offered": held.get("offered"),
                    "drafts_accepted": held.get("accepted"),       # draft counts are the slot's last finished request's
-                   "started": None, "path": None, "prompt_ms": None,
+                   "started": None, "path": None, "client": None, "prompt_ms": None,
                    # the engine's own figures of the slot's current or last request (STATS)
                    **cons}
             if view:
@@ -1103,7 +1103,8 @@ class Service:
                            ttft_s=round(st["first_token"] - st["started"], 2) if decoding and st.get("started")
                            else None,
                            draft_len=round(win_tokens / windows, 2) if windows else None,
-                           started=st.get("started"), path=st.get("path"), prompt_ms=st.get("prompt_ms"),
+                           started=st.get("started"), path=st.get("path"), client=st.get("client"),
+                           prompt_ms=st.get("prompt_ms"),
                            # a running request's own drafts (the engine's XSLOT counts), none before its first window
                            drafts_offered=row.get("drafts_offered") if console is None or "drafts_offered" in cons else None,
                            drafts_accepted=row.get("drafts_accepted") if console is None or "drafts_accepted" in cons else None)
@@ -1791,7 +1792,8 @@ class Service:
                                   window_tokens=None,
                                   max_tokens=max_new, slot=None, reused=None, thread=threading.get_ident(),
                                   api="anthropic" if path == "/v1/messages" else "openai",
-                                  model=getattr(self.request_ctx, "model", None) or self.model)
+                                  model=getattr(self.request_ctx, "model", None) or self.model,
+                                  client=getattr(self.request_ctx, "client", None))
                         if par:
                             self.live_reqs[id(st)] = (st, rate)
                             self.status.update(st)
@@ -2260,6 +2262,7 @@ class Service:
                             dl = window_tokens / windows if windows else None
                             self.history.append({
                                 "id": f"r_{account.requests_done:04d}", "path": path, "slot": self._slot_of(st),
+                                "client": st.get("client"),
                                 "time": started, "duration_s": round(now_done - started, 1), "finish": finish,
                                 "prompt_tokens": seen, "reused": last.get("reused"), "output_tokens": n,
                                 "prompt_ms": last.get("prompt_ms"),
@@ -2395,7 +2398,7 @@ class Service:
                         st.update(busy=True, phase="reading the prompt", prompt_tokens=len(ids), generated=0,
                                   started=time.time(), first_token=None, tool=None, tail="", max_tokens=max_new,
                                   slot=None, reused=None, thread=threading.get_ident(), api="completions",
-                                  model=self.model)
+                                  model=self.model, client=getattr(self.request_ctx, "client", None))
                         if par:
                             self.live_reqs[id(st)] = (st, rate)
                             self.status.update(st)
@@ -2532,6 +2535,7 @@ class Service:
                             dl = window_tokens / windows if windows else None
                             self.history.append({
                                 "id": f"r_{account.requests_done:04d}", "path": path, "slot": self._slot_of(st),
+                                "client": st.get("client"),
                                 "time": started, "duration_s": round(time.time() - started, 1), "finish": finish,
                                 "prompt_tokens": seen, "reused": last.get("reused"), "output_tokens": n,
                                 "prompt_ms": last.get("prompt_ms"),

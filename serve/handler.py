@@ -588,7 +588,7 @@ def make_handler(target: Service | Router):
                     if decoding:
                         s["tokens_per_s"] = round(shown._tok_s(), 1)
                         s["tokens_per_s_mean"] = round(shown._tok_s_mean(), 1)
-                for k in ("started", "first_token"):
+                for k in ("started", "first_token", "client"):
                     s.pop(k, None)
                 self._json(200, s)
             elif path == "/api/extra/version":
@@ -795,6 +795,7 @@ def make_handler(target: Service | Router):
                 if path in ("/v1/chat/completions", "/v1/messages", "/v1/responses"):
                     self.svc.monitor.begin(path, req)
                 self.svc.request_ctx.path = path
+                self.svc.request_ctx.client = self.client_address[0].removeprefix("::ffff:")   # the page's request list
                 self.svc.request_ctx.model = self.svc.model  # always the served name, never the requested one
                 self.svc.request_ctx.arrived = time.time()   # arrival timestamp for end-to-end / TTFT histograms
                 with document_sources(self._image_access()):   # a document by URL or path follows the image rules
