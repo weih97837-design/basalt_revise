@@ -97,14 +97,16 @@ Every line starts with `[server]`. Values are `key=value`. Start-up prints a leg
 
 ## The web page
 
-The server's address serves a page. At `http://127.0.0.1:<port>/` it has four tabs: Requests, Slots, Hardware and Logs. Keys `1` to `4` switch tabs, and `L` opens the logs.
+The server's address serves a page. At `http://127.0.0.1:<port>/` the sidebar has six sections:
 
-- Requests: the queue, recent requests, tokens per request, the conversation cache, and the totals.
-- Slots: a card per slot with its current request, or its last one when idle.
+- Overview: decode and prefill rates, each slot's context fill, VRAM, the conversation cache, recent requests, and the totals.
+- Slots: a row per slot with its current request, or its last one when idle.
 - Hardware: GPU, CPU, RAM, disk reads, and the SSD conversation cache, with bytes used against the disk budget, the file count, and the free room on the volume.
+- Requests: every recent request with its prompt, thinking and answer. `j` and `k` step through the list.
 - Logs: the console lines, all or warnings only.
+- Chat: a simple chat with the loaded model, with a system prompt and a reasoning level. The conversation stays in the browser tab.
 
-`/monitor` lists requests. `/metrics`, `/slots` and `/api/logs` are JSON endpoints for external clients.
+`/api-monitor` opens the page at Requests. `/metrics`, `/slots` and `/api/logs` are JSON endpoints for external clients.
 
 ## Video
 

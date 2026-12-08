@@ -279,6 +279,8 @@ $("#auth").addEventListener("submit", e => {
   e.preventDefault(); apiKey = $("#key").value.trim(); sessionStorage.setItem("basalt.key", apiKey); refresh();
 });
 document.addEventListener("keydown", e => {
+  const page = $("#read");                       // the reader's keys work only while it is on screen
+  if (!page.offsetParent || e.target.matches("textarea, select")) return;
   if (e.target.matches("input")) { if (e.key === "Escape") e.target.blur(); return; }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); move(1); }

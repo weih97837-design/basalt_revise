@@ -143,7 +143,7 @@ It listens on 127.0.0.1. See [configuration](configuration.md) for the full list
 
 ## Watching it run
 
-Open `http://127.0.0.1:8080/`. The page has the tabs Requests, Slots, Hardware and Logs. Hardware shows the GPU, CPU, RAM, disk reads, and the SSD conversation cache: bytes used against the disk budget, the file count, and the free room on the volume. `/monitor` lists requests.
+Open `http://127.0.0.1:8080/`. The page has the sections Overview, Slots, Hardware, Requests, Logs and Chat. Hardware shows the GPU, CPU, RAM, disk reads, and the SSD conversation cache: bytes used against the disk budget, the file count, and the free room on the volume. `/api-monitor` opens it at Requests.
 
 ## A note on the CUDA log
 

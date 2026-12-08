@@ -47,7 +47,7 @@ well under 100 ms instead of being read again.
 }
 ```
 
-The web page's **Hardware** tab shows the SSD tier: the bytes of its files against the budget, how many files there
+The web page's **Hardware** section shows the SSD tier: the bytes of its files against the budget, how many files there
 are, and how much room is left on the volume.
 
 ## Getting the most reuse

@@ -494,7 +494,7 @@ def make_handler(target: Service | Router):
                 self.wfile.write(body)
                 return
             if path == "/api-monitor":                      # the page is inert without the data, so it needs no key
-                body = (ROOT / "serve" / "web" / "monitor.html").read_bytes()
+                body = (ROOT / "serve" / "web" / "ui.html").read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
@@ -549,7 +549,7 @@ def make_handler(target: Service | Router):
                 if self._authorized():
                     stream_state(self, self.server.ui_state)
             elif path == "":
-                body = (ROOT / "serve" / "web" / "index.html").read_bytes()
+                body = (ROOT / "serve" / "web" / "ui.html").read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))

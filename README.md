@@ -84,8 +84,8 @@ Measured on an RTX 5090 with the C2B cache:
    bin\densillion.exe serve --config densillion_config.json
    ```
 
-The server listens on 127.0.0.1. Open `http://127.0.0.1:8080` for the monitor page, or point any OpenAI- or
-Anthropic-compatible client at it.
+The server listens on 127.0.0.1. Open `http://127.0.0.1:8080` for the web page (monitoring and a simple chat), or
+point any OpenAI- or Anthropic-compatible client at it.
 
 ### How much context fits on an RTX 5090 (32 GB)
 
