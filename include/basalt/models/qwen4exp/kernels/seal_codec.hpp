@@ -21,6 +21,12 @@ constexpr int RECORD_BYTES = 144;
 
 SEAL_HD constexpr int code_bytes(int b) { return D * b / 8; }
 
+// A token's stored scale is scale_gain(b) * rho / 2, where rho is the row's RMS: coding the row a little below the
+// codebook's own level (std 2) trades some overload error for less granular error. On Gaussian rows this lowers the
+// MSE by about 6% at 4 bits (3.79 -> 3.84 effective bits) and 5% at 3; 2 bits is flat. The decoder reads only the
+// stored scale, so blocks sealed with any gain decode alike.
+SEAL_HD constexpr float scale_gain(int b) { return b == 2 ? 1.04f : 1.12f; }
+
 SEAL_HD constexpr int block_bytes(int b) {
     return BLOCK * code_bytes(b) + BLOCK * 2 + RECORD_BYTES;
 }
@@ -324,7 +330,7 @@ inline void encode_block(const float* x, int b, const float cb[CODEBOOK], uint8_
         float rho = std::sqrt(var);
         if (!(rho > 1e-12f)) rho = 1e-12f;
 
-        const uint16_t sc = to_bf16(rho / 2.0f);
+        const uint16_t sc = to_bf16(rho * (scale_gain(b) * 0.5f));
         const float a = from_bf16(sc);
         std::memcpy(scales + static_cast<size_t>(t) * 2u, &sc, 2);
 

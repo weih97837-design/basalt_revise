@@ -168,6 +168,35 @@ static void test_block() {
   }
 }
 
+// The whole block codec (means, scales and trellis) on zero-mean Gaussian tokens: at 4 bits it must keep at least the
+// paper's 3.79 effective bits (CPTC, L = 10), relative MSE 2^-7.58.
+static void test_block_mse() {
+  float cb[CODEBOOK];
+  build_codebook(cb);
+  std::mt19937 rng(4242u);
+  std::normal_distribution<float> nd(0.0f, 3.0f);
+  const double limit[3] = {0.075, 0.022, 0.0052};
+  for (int k = 0; k < 3; ++k) {
+    const int b = 2 + k;
+    std::vector<float> x(BLOCK * D), y(BLOCK * D);
+    std::vector<uint8_t> buf(block_bytes(b));
+    double num = 0.0, den = 0.0;
+    for (int n = 0; n < 24; ++n) {
+      for (auto& v : x) v = nd(rng);
+      encode_block(x.data(), b, cb, buf.data());
+      decode_block(buf.data(), b, cb, y.data());
+      for (int i = 0; i < BLOCK * D; ++i) {
+        const double e = double(x[i]) - y[i];
+        num += e * e;
+        den += double(x[i]) * x[i];
+      }
+    }
+    std::printf("block b=%d: rel mse = %.6f (%.3f effective bits)
+", b, num / den, -0.5 * std::log2(num / den));
+    CHECK(num / den < limit[k], "block codec relative MSE within its limit");
+  }
+}
+
 int main() {
   test_codebook();
   test_rotation();
@@ -175,6 +204,7 @@ int main() {
   test_window();
   test_encoder();
   test_block();
+  test_block_mse();
   if (g_fail != 0) {
     std::printf("%d failure(s)\n", g_fail);
     return 1;

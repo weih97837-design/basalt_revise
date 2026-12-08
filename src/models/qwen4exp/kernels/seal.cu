@@ -253,7 +253,7 @@ seal_viterbi_kernel(const float* __restrict__ x,
     float rho = sqrtf(var);
     if (!(rho > 1e-12f)) rho = 1e-12f;
 
-    const uint16_t sc = seal::to_bf16(rho / 2.0f);
+    const uint16_t sc = seal::to_bf16(rho * (seal::scale_gain(b) * 0.5f));
     const float a = seal::from_bf16(sc);
 
     uint8_t* code = out + bb + static_cast<size_t>(trow) *
