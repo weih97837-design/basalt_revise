@@ -77,9 +77,9 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
             const QsaState& st = x->qsa_states[qi];
             // NVFP4 (rotated 4-bit with E4M3 scales) batches resident; Q4_0 and K8V4 have no segment kernels
             const bool fp4 = st.kv_q4 && st.kv_fp4;
-            const bool sealed = st.seal_bits != 0;
+            const bool sealed = st.quark != 0;
             if (!sealed && (st.kv_mode > 1 || (st.kv_rot && !st.kv_k8v5 && !fp4) || st.kv_hybrid || (st.kv_q4 && !fp4))) {
-                err = "verify: batch windows need INT8, K8V5, C2B/C3B/C4B, resident NVFP4 or resident FP16 K/V";
+                err = "verify: batch windows need INT8, K8V5, QuarkKV, resident NVFP4 or resident FP16 K/V";
                 return false;
             }
             // FP16 and NVFP4 are supported by the batch chain only resident: the streamed resolve copies INT8 or K8V5
@@ -111,8 +111,7 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
     const uint64_t b5 = (b4 + (uint64_t) max_t_ * HSb + 255) & ~255ull;
     // sealed K/V: the seal step's scratch for S sequences, shared by the layers (their steps run in order)
     const uint64_t b6 = (b5 + (uint64_t) std::max<int64_t>(nQ, 1) * S * sizeof(QsaSegSlot) + 255) & ~255ull;
-    const int bits = qsa_kv_seal();
-    const uint64_t seal_bytes = bits != 0 ? basalt::kernels::kv_seal_scratch_bytes(s, bits, (int) S) : 0;
+    const uint64_t seal_bytes = qsa_kv_quark() ? basalt::kernels::kv_seal_scratch_bytes(s, (int) S) : 0;
     if (cudaMalloc(&d, b6 + seal_bytes) != cudaSuccess) {
         err = "verify: the batch buffers do not fit";
         return false;

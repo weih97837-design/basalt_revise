@@ -83,9 +83,10 @@ std::optional<int> prepare_input_options(Options& o) {
     }
     if (o.kv.empty()) o.kv = "fp16";
     if (o.kv == "q4") o.kv = "q4_0";
+    if (o.kv == "quarkkv") o.kv = "quark";
     if (o.kv != "fp16" && o.kv != "int8" && o.kv != "q4_0" && o.kv != "nvfp4" && o.kv != "k8v4" && o.kv != "k8v5" &&
-        kv_seal_bits(o.kv) == 0) {
-        basalt::log::error("basalt generate", "--kv must be fp16, int8, q4_0, nvfp4, k8v4, k8v5, c2b, c3b or c4b");
+        !kv_is_quark(o.kv)) {
+        basalt::log::error("basalt generate", "--kv must be fp16, int8, q4_0, nvfp4, k8v4, k8v5 or quark");
         return 2;
     }
     return std::nullopt;
@@ -144,7 +145,7 @@ std::optional<int> validate_kv_streaming(const Options& o) {
         basalt::log::error("basalt generate", "--kv-resident must be >= 0");
         return 2;
     }
-    if ((o.kv == "k8v4" || kv_seal_bits(o.kv) != 0) && o.kv_resident > 0) {
+    if ((o.kv == "k8v4" || kv_is_quark(o.kv)) && o.kv_resident > 0) {
         basalt::log::error("basalt generate", "--kv %s does not support --kv-resident streaming (yet)", o.kv.c_str());
         return 2;
     }

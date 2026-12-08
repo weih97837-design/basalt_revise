@@ -24,30 +24,43 @@ void check(const char* what) {
 
 uint64_t align16(uint64_t n) { return (n + 15) & ~15ull; }
 
-// The scratch of `n` sequences: float rows [n][G][16][256], codes [n][G][block_bytes], a gate each; G = heads x (K, V).
+// The scratch of `n` sequences: float rows [K, V][n][heads][16][256], codes [n][heads][KEY_BYTES] and then
+// [n][heads][VALUE_BYTES] (the two widths are two runs of the encoder), a gate each.
 struct Scratch {
-    float* x;
-    uint8_t* out;
+    float* x_k;
+    float* x_v;
+    uint8_t* out_k;
+    uint8_t* out_v;
     int32_t* gate;
 };
-Scratch scratch_of(void* base, int g, int bits, int n) {
-    const uint64_t xb = align16((uint64_t) n * g * seal::BLOCK * seal::D * sizeof(float));
-    const uint64_t ob = align16((uint64_t) n * g * seal::block_bytes(bits));
+Scratch scratch_of(void* base, int heads, int n) {
+    const uint64_t half = (uint64_t) n * heads * seal::BLOCK * seal::D;
+    const uint64_t xb = align16(2 * half * sizeof(float));
+    const uint64_t ob = align16((uint64_t) n * heads * seal::HEAD_BYTES);
     uint8_t* p = (uint8_t*) base;
-    return {(float*) p, p + xb, (int32_t*) (p + xb + ob)};
+    return {(float*) p, (float*) p + half, p + xb, p + xb + (uint64_t) n * heads * seal::KEY_BYTES,
+            (int32_t*) (p + xb + ob)};
 }
 
-// Thread tid's share of cells [first, first + 16) of one sequence into its rows x[g = head * 2 + role][cell][d].
+void encode(const Scratch& sc, int n_blocks, const float* cb, void* stream, const int32_t* gate = nullptr,
+            int per_gate = 1) {
+    // the rows in the ring are rotated already (no signs here)
+    seal_encode_blocks(sc.x_k, n_blocks, seal::KEY_BITS, cb, nullptr, sc.out_k, stream, gate, per_gate);
+    seal_encode_blocks(sc.x_v, n_blocks, seal::VALUE_BITS, cb, nullptr, sc.out_v, stream, gate, per_gate);
+}
+
+// Thread tid's share of cells [first, first + 16) of one sequence into its key and value rows x[head][cell][d].
 // `ring`: the pools are the dense ring (its page mapping), else a stage of identity layout.
-__device__ void gather_block(const KvHostPools& src, bool ring, int first, int heads, int page_size, float* x, int tid,
-                             int threads) {
+__device__ void gather_block(const KvHostPools& src, bool ring, int first, int heads, int page_size, float* x_k,
+                             float* x_v, int tid, int threads) {
     for (int i = tid; i < heads * seal::BLOCK * seal::D; i += threads) {
         const int h = i / (seal::BLOCK * seal::D), c = (i / seal::D) % seal::BLOCK, d = i % seal::D;
         const int cell = first + c;
         const long long page = ring ? src.dense_block(cell / page_size) : cell / page_size;
         const size_t at = (size_t) ((page * heads + h) * page_size + cell % page_size) * seal::D + d;
-        x[(size_t) ((h * 2) * seal::BLOCK + c) * seal::D + d] = __half2float(__ushort_as_half(src.k_pool[at]));
-        x[(size_t) ((h * 2 + 1) * seal::BLOCK + c) * seal::D + d] = __half2float(__ushort_as_half(src.v_pool[at]));
+        const size_t to = (size_t) (h * seal::BLOCK + c) * seal::D + d;
+        x_k[to] = __half2float(__ushort_as_half(src.k_pool[at]));
+        x_v[to] = __half2float(__ushort_as_half(src.v_pool[at]));
     }
 }
 
@@ -57,12 +70,12 @@ __device__ bool seg_job(const QsaSegTable& t, int j, KvHostPools& host, int& row
     if (sg.slot < 0 || sg.len <= 0) return false;
     host = t.slots[sg.slot].host;
     row = sg.first + sg.len - 1;
-    return host.seal_bits != 0;
+    return host.quark != 0;
 }
 
 template <bool SEG>
 __global__ void step_gather_kernel(QsaSegTable t, KvHostPools host, const int32_t* steps, int heads, int page_size,
-                                   float* x, int32_t* gate) {
+                                   Scratch sc) {
     const int j = blockIdx.x;
     int row = 0;
     bool go = true;
@@ -72,26 +85,27 @@ __global__ void step_gather_kernel(QsaSegTable t, KvHostPools host, const int32_
         first = *host.sealed;
         go = first + seal::BLOCK <= steps[row * kStepCount + kStepPos] + 1 - kKvSealLag;
     }
-    if (threadIdx.x == 0) gate[j] = go ? 1 : 0;
-    if (go)
-        gather_block(host, true, first, heads, page_size, x + (size_t) j * heads * 2 * seal::BLOCK * seal::D,
-                     threadIdx.x, blockDim.x);
+    if (threadIdx.x == 0) sc.gate[j] = go ? 1 : 0;
+    if (go) {
+        const size_t rows = (size_t) j * heads * seal::BLOCK * seal::D;
+        gather_block(host, true, first, heads, page_size, sc.x_k + rows, sc.x_v + rows, threadIdx.x, blockDim.x);
+    }
 }
 
 template <bool SEG>
-__global__ void step_finish_kernel(QsaSegTable t, KvHostPools host, int heads, const uint8_t* out,
-                                   const int32_t* gate) {
+__global__ void step_finish_kernel(QsaSegTable t, KvHostPools host, int heads, Scratch sc) {
     const int j = blockIdx.x;
-    if (gate[j] == 0) return;
+    if (sc.gate[j] == 0) return;
     int row = 0;
     if constexpr (SEG) {
         if (!seg_job(t, j, host, row)) return;
     }
     const int first = *host.sealed;
-    const int bytes = heads * 2 * seal::block_bytes(host.seal_bits);
-    const uint8_t* src = out + (size_t) j * bytes;
+    const int kb = heads * seal::KEY_BYTES, vb = heads * seal::VALUE_BYTES;
+    const uint8_t* keys = sc.out_k + (size_t) j * kb;
+    const uint8_t* values = sc.out_v + (size_t) j * vb;
     uint8_t* dst = host.store + (size_t) ((first - kKvSealSink) / seal::BLOCK) * (size_t) host.store_stride;
-    for (int i = threadIdx.x; i < bytes; i += blockDim.x) dst[i] = src[i];
+    for (int i = threadIdx.x; i < kb + vb; i += blockDim.x) dst[i] = i < kb ? keys[i] : values[i - kb];
     __syncthreads();
     if (threadIdx.x == 0) *host.sealed = first + seal::BLOCK;   // after the codes: a reader takes them from here on
 }
@@ -119,9 +133,10 @@ __global__ void stage_kernel(KvHostPools dst, KvHostPools host, QsaAttnPools p, 
     }
 }
 
-__global__ void prefill_gather_kernel(KvHostPools stage, int first, int heads, int page_size, float* x) {
-    gather_block(stage, false, first + blockIdx.x * seal::BLOCK, heads, page_size,
-                 x + (size_t) blockIdx.x * heads * 2 * seal::BLOCK * seal::D, threadIdx.x, blockDim.x);
+__global__ void prefill_gather_kernel(KvHostPools stage, int first, int heads, int page_size, Scratch sc) {
+    const size_t rows = (size_t) blockIdx.x * heads * seal::BLOCK * seal::D;
+    gather_block(stage, false, first + blockIdx.x * seal::BLOCK, heads, page_size, sc.x_k + rows, sc.x_v + rows,
+                 threadIdx.x, blockDim.x);
 }
 
 __global__ void set_sealed_kernel(int32_t* sealed, int value) { *sealed = value; }
@@ -130,7 +145,7 @@ QsaAttnPools read_pools(const KvHostPools& host) {
     QsaAttnPools p;
     p.k_pool = host.k_pool;
     p.v_pool = host.v_pool;
-    p.seal_bits = host.seal_bits;
+    p.quark = host.quark;
     p.seal_sink_pages = host.sink_blocks;
     p.seal_ring_pages = host.ring_blocks;
     p.seal_store = host.store;
@@ -143,28 +158,27 @@ QsaAttnPools read_pools(const KvHostPools& host) {
 template <bool SEG>
 void step_launch(const QsaSegTable& t, const KvHostPools& host, int n_seg, const int32_t* steps, const QsaShapes& s,
                  void* scratch, void* stream) {
-    const int heads = (int) s.n_head_kv, g = heads * 2;
-    const Scratch sc = scratch_of(scratch, g, host.seal_bits, n_seg);
+    const int heads = (int) s.n_head_kv;
+    const Scratch sc = scratch_of(scratch, heads, n_seg);
     cudaStream_t st = (cudaStream_t) stream;
-    step_gather_kernel<SEG><<<n_seg, 256, 0, st>>>(t, host, steps, heads, (int) s.page_size, sc.x, sc.gate);
+    step_gather_kernel<SEG><<<n_seg, 256, 0, st>>>(t, host, steps, heads, (int) s.page_size, sc);
     check("step gather");
-    // the rows in the ring are rotated already (no signs); a sequence with nothing to seal costs two empty launches
-    seal_encode_blocks(sc.x, n_seg * g, host.seal_bits, host.codebook, nullptr, sc.out, stream, sc.gate, g);
-    step_finish_kernel<SEG><<<n_seg, 256, 0, st>>>(t, host, heads, sc.out, sc.gate);
+    encode(sc, n_seg * heads, host.codebook, stream, sc.gate, heads);   // nothing to seal: four empty launches
+    step_finish_kernel<SEG><<<n_seg, 256, 0, st>>>(t, host, heads, sc);
     check("step finish");
 }
 
 }  // namespace
 
-uint64_t kv_seal_store_bytes(const QsaShapes& s, int bits, int64_t max_cells) {
+uint64_t kv_seal_store_bytes(const QsaShapes& s, int64_t max_cells) {
     const int64_t blocks = std::max<int64_t>(1, (std::max<int64_t>(0, max_cells - kKvSealSink) + seal::BLOCK - 1) / seal::BLOCK);
-    return (uint64_t) blocks * (uint64_t) s.n_head_kv * 2 * (uint64_t) seal::block_bytes(bits);
+    return (uint64_t) blocks * (uint64_t) s.n_head_kv * (uint64_t) seal::HEAD_BYTES;
 }
 
-uint64_t kv_seal_scratch_bytes(const QsaShapes& s, int bits, int n_seg) {
-    const int g = (int) s.n_head_kv * 2;
-    return align16((uint64_t) n_seg * g * seal::BLOCK * seal::D * sizeof(float)) +
-           align16((uint64_t) n_seg * g * seal::block_bytes(bits)) + align16((uint64_t) n_seg * sizeof(int32_t));
+uint64_t kv_seal_scratch_bytes(const QsaShapes& s, int n_seg) {
+    const int heads = (int) s.n_head_kv;
+    return align16((uint64_t) n_seg * heads * 2 * seal::BLOCK * seal::D * sizeof(float)) +
+           align16((uint64_t) n_seg * heads * seal::HEAD_BYTES) + align16((uint64_t) n_seg * sizeof(int32_t));
 }
 
 void kv_seal_step(const KvHostPools& host, const int32_t* step, const QsaShapes& s, void* scratch, void* stream) {
@@ -194,22 +208,24 @@ void kv_seal_prefill(const KvHostPools& host, const KvHostPools& stage, int64_t 
         check("read the sealed count");
     int64_t count = (n_cells - kKvSealLag - first) / seal::BLOCK;
     if (count <= 0) return;
-    const int heads = (int) s.n_head_kv, g = heads * 2, bits = host.seal_bits;
-    const int64_t bytes = (int64_t) g * seal::block_bytes(bits);
-    const int64_t batch = (int64_t) (scratch_bytes / kv_seal_scratch_bytes(s, bits, 1));
+    const int heads = (int) s.n_head_kv;
+    const size_t kb = (size_t) heads * seal::KEY_BYTES, vb = (size_t) heads * seal::VALUE_BYTES;
+    const int64_t batch = (int64_t) (scratch_bytes / kv_seal_scratch_bytes(s, 1));
     if (batch < 1) {
         basalt::log::error("basalt", "kv_seal: the prompt path's scratch holds no seal block");
         std::exit(1);
     }
     for (; count > 0;) {
         const int n = (int) std::min<int64_t>(count, batch);
-        const Scratch sc = scratch_of(scratch, g, bits, n);
-        prefill_gather_kernel<<<n, 256, 0, st>>>(stage, first, heads, (int) s.page_size, sc.x);
+        const Scratch sc = scratch_of(scratch, heads, n);
+        prefill_gather_kernel<<<n, 256, 0, st>>>(stage, first, heads, (int) s.page_size, sc);
         check("prefill gather");
-        seal_encode_blocks(sc.x, n * g, bits, host.codebook, nullptr, sc.out, stream);
+        encode(sc, n * heads, host.codebook, stream);
         // one row per block: in a shared range the next block is store_stride on, not right behind
-        if (cudaMemcpy2DAsync(host.store + (size_t) ((first - kKvSealSink) / seal::BLOCK) * (size_t) host.store_stride,
-                              (size_t) host.store_stride, sc.out, (size_t) bytes, (size_t) bytes, (size_t) n,
+        uint8_t* at = host.store + (size_t) ((first - kKvSealSink) / seal::BLOCK) * (size_t) host.store_stride;
+        if (cudaMemcpy2DAsync(at, (size_t) host.store_stride, sc.out_k, kb, kb, (size_t) n, cudaMemcpyDeviceToDevice,
+                              st) != cudaSuccess ||
+            cudaMemcpy2DAsync(at + kb, (size_t) host.store_stride, sc.out_v, vb, vb, (size_t) n,
                               cudaMemcpyDeviceToDevice, st) != cudaSuccess)
             check("store");
         first += n * seal::BLOCK;

@@ -1,6 +1,6 @@
-// include/basalt/models/qwen4exp/kernels/kv_seal.hpp - the writes of a compressed KV (--kv c2b|c3b|c4b).
+// include/basalt/models/qwen4exp/kernels/kv_seal.hpp - the writes of a compressed KV (--kv quark).
 //
-// A sealed layer (KvHostPools::seal_bits != 0) keeps the first kKvSealSink cells and a ring of the last
+// A sealed layer (KvHostPools::quark != 0) keeps the first kKvSealSink cells and a ring of the last
 // kKvSealRing in rotated FP16 (`k_pool`/`v_pool`, written by the FP16 appends through dense_block()), and every
 // older cell trellis-coded in `store` (seal_codec.hpp), 16 cells to a seal block. The attention kernels read both
 // (kv_seal_read.cuh). Here: the steps that move cells from the ring to the store.
@@ -20,14 +20,14 @@ inline constexpr int kKvSealRing = 512;   ///< cells of the dense ring
 inline constexpr int kKvSealLag = 208;    ///< a block is sealed once it ends this far behind the head (draft rollback)
 
 /// Bytes of the store for `max_cells` cells of one layer.
-uint64_t kv_seal_store_bytes(const QsaShapes& s, int bits, int64_t max_cells);
+uint64_t kv_seal_store_bytes(const QsaShapes& s, int64_t max_cells);
 /// Device scratch of a seal step over `n_seg` sequences (also the unit of the prompt path's batches).
-uint64_t kv_seal_scratch_bytes(const QsaShapes& s, int bits, int n_seg);
+uint64_t kv_seal_scratch_bytes(const QsaShapes& s, int n_seg);
 
 /// After a window's appends: seal at most one block of a sequence that has fallen kKvSealLag behind. `step` is the
 /// window's last row. Capturable.
 void kv_seal_step(const KvHostPools& host, const int32_t* step, const QsaShapes& s, void* scratch, void* stream);
-/// The same for every segment of a batch window; `any` is one slot's pools (every slot has its bits and codebook).
+/// The same for every segment of a batch window; `any` is one slot's pools (every slot has the same codebook).
 void kv_seal_step_seg(const QsaSegTable& t, const KvHostPools& any, const int32_t* steps, const QsaShapes& s,
                       void* scratch, void* stream);
 

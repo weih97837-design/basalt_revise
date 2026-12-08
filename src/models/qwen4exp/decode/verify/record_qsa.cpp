@@ -56,8 +56,8 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
     // a resident NVFP4 batch window: the fused q4 prelude below over the segments (each row's pools from its slot),
     // then the segment attention; init_slots admits no other 4-bit cache
     const bool fp4_batch = v_.batch_rec_ && st.kv_q4 && st.kv_fp4;
-    // C2B/C3B/C4B (kv_seal.hpp): the FP16 append of the prelude rotates K and V into the sink and ring
-    const bool sealed = st.seal_bits != 0;
+    // QuarkKV (kv_seal.hpp): the FP16 append of the prelude rotates K and V into the sink and ring
+    const bool sealed = st.quark != 0;
     const bool fused_pre =
         (((st.kv_int8 || fp16_batch) && !st.kv_rot && !st.kv_hybrid && !st.kv_q4) || k8v5_batch || sealed) &&
         qsa_dec_fused_supported(s);

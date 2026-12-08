@@ -103,7 +103,7 @@ __device__ __forceinline__ void load8(const QsaAttnPools& p, bool value, long lo
     if constexpr (KV_MODE == 0) load8_f16(p, value, row, d0, out);
     else if constexpr (KV_MODE == 1) load8_q8(p, value, row, d0, out);
     else if constexpr (KV_MODE == 4) load8_fp4(p, value, row, d0, out);
-    else if constexpr (KV_MODE == 8) {   // C2B/C3B/C4B
+    else if constexpr (KV_MODE == 8) {   // QuarkKV
         if (row & kSealedRow) seal_load<8>(p, value, row, n_kv_heads, page_size, d0, out);
         else load8_f16(p, value, row, d0, out);
     }
@@ -284,7 +284,7 @@ void qsa_decode_attn_batch(const float* q, const QsaAttnPools& pools, const int3
         basalt::log::error("basalt", "qsa_decode_attn_batch: unsupported geometry or missing buffers");
         std::exit(1);
     }
-    const int kv_mode = pools.seal_bits != 0 ? 8
+    const int kv_mode = pools.quark != 0 ? 8
                         : pools.k_q80 != nullptr ? 7
                         : pools.k_q4 != nullptr ? (pools.kv_fp4 ? 4 : 2)
                         : (pools.k_q != nullptr && pools.v_q4 != nullptr ? 3 : (pools.k_q != nullptr ? 1 : 0));
@@ -368,7 +368,7 @@ void qsa_decode_attn_step(const float* q, const QsaAttnPools& pools, const int32
         basalt::log::error("basalt", "qsa_decode_attn: unsupported geometry or missing buffers");
         std::exit(1);
     }
-    const int kv_mode = pools.seal_bits != 0 ? 8
+    const int kv_mode = pools.quark != 0 ? 8
                         : pools.k_q80 != nullptr ? 7
                         : pools.k_q4 != nullptr ? (pools.kv_fp4 ? 4 : 2)
                         : (pools.k_q != nullptr && pools.v_q4 != nullptr ? 3 : (pools.k_q != nullptr ? 1 : 0));

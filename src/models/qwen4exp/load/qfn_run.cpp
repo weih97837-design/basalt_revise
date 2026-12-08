@@ -237,9 +237,9 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     basalt::core::qsa_set_kv_fp4(o.kv == "nvfp4");
     basalt::core::qsa_set_kv_hybrid(o.kv == "k8v4");   // K8V4: INT8 K + rotated Q4_0 V, 816 B/cell
     basalt::core::qsa_set_kv_k8v5(o.kv == "k8v5");     // K8V5: rotated Q8_0 K + rotated Q5_1 V, 928 B/cell
-    const int seal_bits = cli::kv_seal_bits(o.kv);     // C2B/C3B/C4B: trellis-coded K/V (kv_seal.hpp)
-    basalt::core::qsa_set_kv_seal(seal_bits);
-    if (seal_bits != 0) {
+    const bool quark = cli::kv_is_quark(o.kv);         // QuarkKV: trellis-coded K/V (kv_seal.hpp)
+    basalt::core::qsa_set_kv_quark(quark);
+    if (quark) {
         // the sealed blocks are not copied between cards yet: no layer split
         if (split_mode) {
             basalt::log::error("basalt generate", "--kv %s does not run with a layer split (yet)", o.kv.c_str());

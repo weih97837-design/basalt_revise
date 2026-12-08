@@ -51,14 +51,14 @@ bool layout(const QsaState& st, const ModelGeometry& g, int64_t upto, bool index
     }
     const auto s = basalt::kernels::qsa_real_shapes();
     if (st.kv_mode == 3) {
-        if (st.seal_bits == 0 || g.n_head_kv <= 0 || g.head_dim <= 0 || g.idx_key_dim <= 0) {
+        if (st.quark == 0 || g.n_head_kv <= 0 || g.head_dim <= 0 || g.idx_key_dim <= 0) {
             error = "conversation snapshot: invalid sealed K/V geometry";
             return false;
         }
         const int64_t cells = ((upto + s.page_size - 1) / s.page_size) * s.page_size;
         const int64_t pooled = index && upto > 0 ? upto / s.idx_block + 1 : 0;
-        l = {64 + st.seal_bits, cells, pooled, s.page_size, 0, 0, 0, 0, 0};
-        l.seal_block = (size_t) g.n_head_kv * 2 * (size_t) basalt::kernels::seal::block_bytes(st.seal_bits);
+        l = {64 + 0x32, cells, pooled, s.page_size, 0, 0, 0, 0, 0};   // 0x32: 3-bit keys, 2-bit values
+        l.seal_block = (size_t) g.n_head_kv * (size_t) basalt::kernels::seal::HEAD_BYTES;
         using conversation_detail::product;
         if (!product(l.data, {(uint64_t) st.n_slots, (uint64_t) qsa_seal_block_bytes(g)}) ||
             !product(l.scales, {(uint64_t) seal_blocks(upto), (uint64_t) l.seal_block}) ||

@@ -33,9 +33,9 @@ struct QsaAttnPools {
     const uint8_t* v_q51 = nullptr;     ///< k8v5 Q5_1 V blocks [page][kv_head][page_size][head_dim / 32 * 24]
     const int32_t* page_table = nullptr;
     bool kv_fp4 = false;                ///< when k_q4/v_q4 are non-null: NVFP4 (E2M1 + E4M3/16) instead of Q4_0
-    /// C2B/C3B/C4B (kv_seal_read.cuh), `seal_bits` 2..4: k_pool/v_pool then hold only the dense pages (rotated FP16:
+    /// QuarkKV (kv_seal_read.cuh), `quark` 1: k_pool/v_pool then hold only the dense pages (rotated FP16:
     /// the first `seal_sink_pages` and a ring of `seal_ring_pages`), older cells are coded in `seal_store`.
-    int seal_bits = 0;
+    int quark = 0;
     int seal_sink_pages = 0, seal_ring_pages = 0;
     const uint8_t* seal_store = nullptr;
     int64_t seal_stride = 0;                ///< KvHostPools::store_stride

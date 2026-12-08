@@ -146,19 +146,19 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
         struct KvFlagGuard {
             bool hybrid, int8, k8v5;
             int64_t elastic;
-            int seal;
+            bool quark;
             ~KvFlagGuard() {
                 qsa_set_kv_int8(int8);
                 qsa_set_kv_hybrid(hybrid);
                 qsa_set_kv_k8v5(k8v5);
                 qsa_set_kv_elastic(elastic);
-                qsa_set_kv_seal(seal);
+                qsa_set_kv_quark(quark);
             }
-        } kv_flags{qsa_kv_hybrid(), qsa_kv_int8(), qsa_kv_k8v5(), qsa_kv_elastic(), qsa_kv_seal()};
-        qsa_set_kv_seal(0);
+        } kv_flags{qsa_kv_hybrid(), qsa_kv_int8(), qsa_kv_k8v5(), qsa_kv_elastic(), qsa_kv_quark()};
+        qsa_set_kv_quark(false);
         qsa_set_kv_hybrid(false);
         qsa_set_kv_k8v5(false);
-        if (kv_flags.hybrid || kv_flags.k8v5 || kv_flags.seal != 0) qsa_set_kv_int8(true);   // the drafter under k8v4/k8v5/c*b: plain INT8
+        if (kv_flags.hybrid || kv_flags.k8v5 || kv_flags.quark) qsa_set_kv_int8(true);   // the drafter under k8v4/k8v5/quark: plain INT8
         // the draft K/V is elastic like the layers' (its arena grows and shrinks with the session's), except where a
         // store per batch slot copies whole pools
         if (n_stores_ > 0) qsa_set_kv_elastic(0);

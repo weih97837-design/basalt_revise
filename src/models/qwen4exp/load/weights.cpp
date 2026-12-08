@@ -114,9 +114,9 @@ int weights(Context& context) {
     if (!basalt::core::check_all(wt, g, err)) {
         return fatal_start_error(o.model + ": " + err);
     }
-    // C2B/C3B/C4B and K3V2: a sign flip of the keys before their Hadamard rotation (seal::key_signs).  Applied to the Q
+    // QuarkKV: a sign flip of the keys before their Hadamard rotation (seal::key_signs).  Applied to the Q
     // and K norms' weights, it reaches every path that makes a q or a k, before the first graph is captured.
-    if (basalt::core::qsa_kv_seal() != 0) {
+    if (basalt::core::qsa_kv_quark()) {
         int8_t sign[basalt::kernels::seal::D];
         basalt::kernels::seal::key_signs(sign, (int) basalt::kernels::qsa_real_shapes().n_rot);
         std::vector<float> w((size_t) basalt::kernels::seal::D);

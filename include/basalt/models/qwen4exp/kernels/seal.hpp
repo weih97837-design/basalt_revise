@@ -1,5 +1,5 @@
 #pragma once
-// C2B/C3B/C4B block codec on the device (seal_codec.hpp is the format and the host reference).
+// The sealed K/V's block codec on the device (seal_codec.hpp is the format and the host reference).
 #include <cstdint>
 
 namespace basalt::kernels {

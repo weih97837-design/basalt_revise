@@ -1133,7 +1133,7 @@ __global__ void __launch_bounds__(THREADS) verify_attn_merge(AttnArgs a) {
 
 bool a16(const void* p) { return ((uintptr_t) p & 15) == 0; }
 int kv_mode_of(const QsaAttnPools& p) {
-    if (p.seal_bits != 0)   // C2B/C3B/C4B: dense FP16 pages and coded cells, staged as FP16 rows (mode 7)
+    if (p.quark != 0)   // QuarkKV: dense FP16 pages and coded cells, staged as FP16 rows (mode 7)
         return (p.k_pool != nullptr && p.v_pool != nullptr && a16(p.k_pool) && a16(p.v_pool) && p.seal_store != nullptr &&
                 p.seal_sealed != nullptr && p.seal_codebook != nullptr && p.seal_ring_pages > 0) ? 7 : -1;
     if (p.k_q4 != nullptr || p.v_q4 != nullptr)   // --kv q4_0 / nvfp4: packed blocks, staged into the int8 rows (mode 5/6)
@@ -1220,7 +1220,7 @@ void qsa_dec_attn(const float* q, const QsaAttnPools& pools, const int32_t* ids,
     cudaStream_t st = (cudaStream_t) stream;
     a.xq = a.attn_gated != nullptr ? xq : nullptr;
     const dim3 grid((unsigned) a.n_chunks, (unsigned) s.n_head_kv, (unsigned) n_q);
-    if (mode == 7) {   // C2B/C3B/C4B: rotated too
+    if (mode == 7) {   // QuarkKV: rotated too
         constexpr size_t bytes = sizeof(ChunkSmem<7>);
         opt_in<8>(attn_chunk_v2<7, false>, bytes);
         launch_pdl(attn_chunk_v2<7, false>, grid, dim3(THREADS), bytes, st, a);

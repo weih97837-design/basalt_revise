@@ -567,7 +567,7 @@ private:
     bool batch_dm_ = false;                ///< a batch window runs the device-planned tail
     bool batch_stream_ = false;            ///< a slot's QSA K/V is streamed: batch windows resolve before attending
     void* arena_b_ = nullptr;
-    void* seal_scratch_b_ = nullptr;   ///< in arena_b_: the batch windows' seal step (--kv c2b|c3b|c4b)
+    void* seal_scratch_b_ = nullptr;   ///< in arena_b_: the batch windows' seal step (--kv quark)
     int64_t last_pos_b_[basalt::kernels::kVerifyMaxT] = {};
     bool capture_batch(int R, std::string& err);
     void collect_profile();   // --profile: add the last window's stamps to prof_sum_

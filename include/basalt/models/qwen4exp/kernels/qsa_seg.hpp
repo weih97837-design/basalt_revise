@@ -61,8 +61,8 @@ struct QsaSegSlot {
         p.k_q80 = k_q80; p.v_q51 = v_q51;
         p.k_q4 = k_q4; p.v_q4 = v_q4; p.kv_fp4 = kv_fp4 != 0;
         p.page_table = page_table;
-        if (host.seal_bits != 0) {
-            p.seal_bits = host.seal_bits;
+        if (host.quark != 0) {
+            p.quark = host.quark;
             p.seal_sink_pages = host.sink_blocks;
             p.seal_ring_pages = host.ring_blocks;
             p.seal_store = host.store;
@@ -79,7 +79,7 @@ enum class QsaSegKv : int32_t {
     Fp16 = 0,    ///< resident FP16 pools
     Int8 = 1,    ///< INT8 codes + FP16 scale per 64 values, resident or streamed
     Nvfp4 = 2,   ///< resident rotated NVFP4 blocks: the caller rotates the output back and gates it
-    Seal = 3,    ///< C2B/C3B/C4B (kv_seal_read.cuh), rotated like Nvfp4
+    Seal = 3,    ///< QuarkKV (kv_seal_read.cuh), rotated like Nvfp4
 };
 
 struct QsaSeg {

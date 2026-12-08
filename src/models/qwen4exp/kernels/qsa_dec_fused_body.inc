@@ -288,7 +288,7 @@ __device__ __forceinline__ void kv_post_dev(const QsaDecKvPost& a, int n, int n_
         } else {
             // qsa.cu's kv_append_kernel, per row: [page][kv_head][page_size][head_dim]
             float kv[] = {y, v};
-            if (a.host.seal_bits != 0) fwht_row(kv, row, d);   // a sealed cache holds rotated K and V
+            if (a.host.quark != 0) fwht_row(kv, row, d);   // a sealed cache holds rotated K and V
             kp[d] = kv[0];
             const long long page = (long long) __ldg(a.page_table + pos / page_size);
             if (page >= 0) {
@@ -425,7 +425,7 @@ void qsa_dec_kv_post(const QsaDecKvPost& a, int n, const QsaShapes& s, const Rop
     const unsigned blocks = kv_blocks + (a.idx_raw != nullptr && a.part != 1 ? 1 : 0);
     if (blocks == 0) return;
     // a sealed cache appends FP16 (rotated), every other single-sequence caller INT8, K8V5 or Q4 (chosen in the kernel)
-    const bool int8 = a.host.seal_bits == 0;
+    const bool int8 = a.host.quark == 0;
     if (ra.rt.cos != nullptr) {
         if (int8)
             kv_post_kernel<true, true><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, n, (int) s.n_head_kv, (int) s.page_size, ra);
