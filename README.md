@@ -85,7 +85,7 @@ Anthropic-compatible client at it.
 
 ### How much context fits on an RTX 5090 (32 GB)
 
-The total context, over all slots, is what uses VRAM. With `kv` set to `c2b`, about 2M tokens in total fit after the model
+The total context, over all slots, is what uses VRAM. With the NVFP4-weight model pack (the routed experts in NVFP4) and `kv` set to `c2b`, about 2M tokens in total fit after the model
 is loaded (about 9 GiB of KV), so any of these works:
 
 | `max-running` | `max-context` | KV in VRAM |

@@ -25,7 +25,7 @@ When the pack is built, `--ple-q nvfp4` writes the n-gram table as NVFP4 instead
 
 `max-context` defaults to 8,192 and goes up to 1,048,576. The tested config below uses 262,144.
 
-On an RTX 5090 (32 GB) with `c2b`, about 2M tokens of context fit in total, across all slots: 8 slots of 256K, 4 of 512K or 2 of 1M (`max-running` × `max-context`), each about 9 GiB of KV. Only 8 × 256K has been tested.
+On an RTX 5090 (32 GB), with this NVFP4-weight pack and `c2b`, about 2M tokens of context fit in total, across all slots: 8 slots of 256K, 4 of 512K or 2 of 1M (`max-running` × `max-context`), each about 9 GiB of KV. Only 8 × 256K has been tested.
 
 Pellet recommends `c2b`; `nvfp4` is the usual alternative. Every format is listed in [configuration](configuration.md#engine-context-and-kv).
 
