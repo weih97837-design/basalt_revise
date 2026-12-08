@@ -7,6 +7,7 @@
 // session that cannot batch (batch_ready false) has the batch's windows run in turn.
 #pragma once
 
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/core/graph.hpp"
 #include "basalt/core/window_clock.hpp"
 #include "basalt/log.hpp"
@@ -135,7 +136,7 @@ public:
             if (!fresh.begin(st, err)) return {Status::Error, who + ": " + err};
             const auto drop = [&] {   // the stream leaves the capture before the window's end syncs it
                 cudaGraph_t dropped = nullptr;
-                cudaStreamEndCapture(st, &dropped);
+                core::capture_end(st, &dropped);   // releases the capture gate fresh.begin took
                 if (dropped) cudaGraphDestroy(dropped);
                 cudaGetLastError();
             };
