@@ -315,8 +315,11 @@ bool conversation_kv_validate(const ConversationKv& image, const QsaState& st, c
         error = "conversation snapshot: incompatible K/V geometry";
         return false;
     }
-    for (size_t i = 0; i < src.size(); ++i)
-        if (src[i]->size() != sizes[i]) { error = "conversation snapshot: invalid K/V payload size"; return false; }
+    for (size_t i = 0; i < src.size(); ++i) {
+        // a sealed state's blocks may run past the match (a disk image keeps the whole store): the match's are used
+        const bool longer = st.kv_mode == 3 && i == 2 && src[i]->size() > sizes[i] && src[i]->size() % l.seal_block == 0;
+        if (src[i]->size() != sizes[i] && !longer) { error = "conversation snapshot: invalid K/V payload size"; return false; }
+    }
     const auto dst = pools(st);
     for (size_t i = 0; i < src.size(); ++i)
         if (sizes[i] && !dst[i]) { error = "conversation snapshot: missing target state buffer"; return false; }
@@ -350,10 +353,12 @@ bool conversation_kv_restore(const ConversationKv& image, const QsaState& st, co
     if (!layout(st, g, upto, index, l, error) || !backed(st, l, error)) return false;
     const std::array<const ConversationBuffer*,5> src = {&image.k, &image.v, &image.k_scale, &image.v_scale, &image.pooled};
     const auto dst = pools(st);
+    const std::array<size_t,5> sizes = {l.data, l.value_data, l.scales, l.value_scales, l.pooled};
     for (size_t i = 0; i < src.size(); ++i) {
         size_t page = 0, stride = 0;
         page_span(st, l, src[i]->size(), i, page, stride);
-        if (!src[i]->visit(0, src[i]->size(), [&](const uint8_t* p, size_t n, size_t at) {
+        const size_t n_copy = std::min(src[i]->size(), sizes[i]);   // a longer sealed store: its blocks of the match
+        if (!src[i]->visit(0, n_copy, [&](const uint8_t* p, size_t n, size_t at) {
                 return paged_transfer(true, dst[i], page, stride, const_cast<uint8_t*>(p), n, at, error);
             })) return false;
     }

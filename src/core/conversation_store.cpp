@@ -509,8 +509,9 @@ bool read_parts(const std::vector<Source>& files, const std::vector<Part>& parts
 
 // the K/V shapes a conversation file records: a layer's bytes per cell (k, v and their scales) and per pooled row
 struct Rate {
-    uint64_t cell[4] = {0, 0, 0, 0};
+    uint64_t cell[4] = {0, 0, 0, 0};   // bytes per cell; a whole layer: each buffer's bytes
     uint64_t row = 0;
+    bool whole = false;   // a layer whose K/V buffers do not grow with its cells (a dense window of fixed size): kept whole
 };
 
 // Name parts: `<16 hex>-<16 hex>.bcs` a conversation, `<16 hex>-b<16 hex>.bcs` a block, `-s` a state.
@@ -769,7 +770,7 @@ uint64_t ConversationStore::load_bytes(const Match& m) const {
                                       : std::numeric_limits<int64_t>::max();
             const int64_t cells = std::max<int64_t>(0, std::min<int64_t>(limit, s.meta[5]));
             const uint64_t per_cell = (uint64_t) s.meta[0] + (uint64_t) s.meta[1] + (uint64_t) s.meta[2] + (uint64_t) s.meta[3];
-            n += per_cell * (uint64_t) cells +
+            n += (s.meta[6] == 1 ? per_cell : per_cell * (uint64_t) cells) +
                  (uint64_t) s.meta[4] * (uint64_t) (cells / std::max<int64_t>(1, row_cells_) + 1);
         }
     }
@@ -1029,6 +1030,8 @@ bool ConversationStore::load(const Match& m, SavedConversation& out, std::string
             Rate& r = rates[s.index];
             for (int b = 0; b < 4; ++b) r.cell[b] = (uint64_t) s.meta[b];
             r.row = (uint64_t) s.meta[4];
+            r.whole = s.meta[6] == 1;
+            if (r.whole && h.n_blocks > 0) return fail("a whole K/V layer in blocks", SIZE_MAX);
             rated[s.index] = 1;
         }
     }
@@ -1044,7 +1047,8 @@ bool ConversationStore::load(const Match& m, SavedConversation& out, std::string
         dsts[(size_t) i] = {&k.k, &k.v, &k.k_scale, &k.v_scale, &k.pooled};
         covered_bytes[(size_t) i] = {0, 0, 0, 0, 0};
         for (int b = 0; b < 4; ++b) {
-            if (!mul_u64(r.cell[b], (uint64_t) k.cells, want_bytes[(size_t) i][(size_t) b]))
+            if (r.whole) want_bytes[(size_t) i][(size_t) b] = r.cell[b];
+            else if (!mul_u64(r.cell[b], (uint64_t) k.cells, want_bytes[(size_t) i][(size_t) b]))
                 return fail("K/V size overflows", SIZE_MAX);
         }
         if (!mul_u64(r.row, (uint64_t) k.pooled_rows, want_bytes[(size_t) i][4]))
@@ -1070,6 +1074,20 @@ bool ConversationStore::load(const Match& m, SavedConversation& out, std::string
         parts.push_back({file, &s, need, [d, base](uint64_t o, const uint8_t* p, uint64_t c) {
                              d->visit(base + o, c, [&](uint8_t* q, size_t m2, size_t at) {
                                  std::memcpy(q, p + (at - base - o), m2);
+                                 return true;
+                             });
+                         }});
+        return true;
+    };
+    // a whole layer's buffer `kind`: the tail section is all of it
+    auto take_whole = [&](const Section& s, int64_t i, int kind) -> bool {
+        if (s.bytes != want_bytes[(size_t) i][(size_t) kind] || covered_bytes[(size_t) i][(size_t) kind] != 0) return false;
+        covered_bytes[(size_t) i][(size_t) kind] = s.bytes;
+        if (s.bytes == 0) return true;
+        ConversationBuffer* d = dsts[(size_t) i][(size_t) kind];
+        parts.push_back({0, &s, s.bytes, [d](uint64_t o, const uint8_t* p, uint64_t c) {
+                             d->visit(o, c, [&](uint8_t* q, size_t m2, size_t at) {
+                                 std::memcpy(q, p + (at - o), m2);
                                  return true;
                              });
                          }});
@@ -1117,7 +1135,8 @@ bool ConversationStore::load(const Match& m, SavedConversation& out, std::string
         if (seen_tail[(size_t) i] & bit) return fail("K/V sizes do not line up", SIZE_MAX);
         seen_tail[(size_t) i] |= bit;
         const ConversationKv& k = img.kv[(size_t) i];
-        const bool ok = kind < 4 ? take(0, s, i, kind, tail_from, k.cells) : take(0, s, i, kind, tail_from / ib, k.pooled_rows);
+        const bool ok = kind < 4 ? (rates[(size_t) i].whole ? take_whole(s, i, kind) : take(0, s, i, kind, tail_from, k.cells))
+                                 : take(0, s, i, kind, tail_from / ib, k.pooled_rows);
         if (!ok) return fail("K/V sizes do not line up", SIZE_MAX);
     }
     for (int64_t i = 0; i < h.n_kv; ++i)
@@ -1387,10 +1406,11 @@ bool ConversationStore::write_job(Job& job, uint64_t& wrote, uint64_t& whole, st
     for (size_t i = 0; i < img.kv.size(); ++i) {
         const ConversationKv& kv = img.kv[i];
         const ConversationBuffer* b[4] = {&kv.k, &kv.v, &kv.k_scale, &kv.v_scale};
-        for (int k = 0; k < 4; ++k) {
-            rates[i].cell[k] = kv.cells > 0 ? b[k]->size() / (uint64_t) kv.cells : 0;
-            if (kv.cells <= 0 || b[k]->size() % (uint64_t) kv.cells) blocky = false;
-        }
+        for (int k = 0; k < 4; ++k)
+            if (kv.cells <= 0 || b[k]->size() % (uint64_t) kv.cells) rates[i].whole = true;
+        for (int k = 0; k < 4; ++k)
+            rates[i].cell[k] = rates[i].whole ? b[k]->size() : b[k]->size() / (uint64_t) kv.cells;
+        if (rates[i].whole) blocky = false;
         rates[i].row = kv.pooled_rows > 0 ? kv.pooled.size() / (uint64_t) kv.pooled_rows : 0;
         if ((kv.pooled_rows > 0 && kv.pooled.size() % (uint64_t) kv.pooled_rows) ||
             (kv.pooled_rows == 0 && kv.pooled.size() != 0))
@@ -1511,6 +1531,7 @@ bool ConversationStore::write_job(Job& job, uint64_t& wrote, uint64_t& whole, st
         for (int k = 0; k < 4; ++k) r.meta[k] = (int64_t) rates[i].cell[k];
         r.meta[4] = (int64_t) rates[i].row;
         r.meta[5] = kv.cells;
+        r.meta[6] = rates[i].whole ? 1 : 0;
         const ConversationBuffer* bufs[5] = {&kv.k, &kv.v, &kv.k_scale, &kv.v_scale, &kv.pooled};
         for (int k = 0; k < 5; ++k) {
             const ConversationBuffer* buf = bufs[k];
