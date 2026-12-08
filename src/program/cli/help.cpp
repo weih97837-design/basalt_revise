@@ -40,10 +40,8 @@ void usage() {
                  "                       (vs int8's 1,056); not with --kv-resident\n"
                  "  --kv k8v5            hybrid: rotated Q8_0 K + rotated Q5_1 V, 45.3%% of fp16;\n"
                  "                       experimental, one card, not with --kv-resident\n"
-                 "  --kv c2b|c3b|c4b     Qwen4: trellis-coded K/V, 2/3/4 bits a value (the first 128 cells
-"
-                 "                       and the newest 208 or more in FP16); no streaming or layer split
-"
+                 "  --kv c2b|c3b|c4b     Qwen4: trellis-coded K/V, 2/3/4 bits a value (the first 128 cells\n"
+                 "                       and the newest 208 or more in FP16); no streaming or layer split\n"
                  "  --kv fp8             compressed-attention caches (their default): FP8 window rows and FP4\n"
                  "                       compressed rows and index keys, rounded as the model's reference; fp16 keeps\n"
                  "                       them unrounded. Each model takes its own --kv values (docs/models)\n"
