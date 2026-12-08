@@ -13,7 +13,11 @@ page that shows requests, slots, hardware and logs.
 - **C2B compressed KV cache.** Keys and values are stored at about 3.6 KB a token, against 6.4 KB for NVFP4: 43% less
   VRAM for the same context. Eight slots of 256K tokens need about 9 GiB instead of 14 GiB. In our tests the answers
   match the uncompressed cache, including finding eight passwords hidden across a 256K context filled to 99%.
-- **Multi-slot serving.** Up to eight requests decode together, each in its own slot.
+- **Batch decode on a compressed KV.** Up to eight requests decode together in shared batch windows, with the KV in
+  `c2b` or `nvfp4`. Each request gets the same tokens it would get alone.
+- **Prompt reads that leave decoding running.** A new long prompt is read in chunks (2,048 tokens by default), and
+  the requests already decoding run between the chunks, so they pause for one chunk at most instead of the whole
+  prompt.
 - **A conversation cache on three tiers.** A conversation stays in VRAM while it runs, moves to RAM when the GPU needs
   room, and goes to the SSD when the server stops. After a restart, the next turn of a 30K-token conversation is read
   back from the SSD in well under 100 ms instead of being read again.
@@ -39,7 +43,7 @@ Measured on an RTX 5090 with the C2B cache:
 
 ## Quick start
 
-1. Download `pellet-<version>-windows-x64.zip` from the [releases](https://github.com/weih97837-design/basalt_revise/releases)
+1. Download `pellet-<version>-windows-x64.zip` from the [releases](https://github.com/weih97837-design/pellet/releases)
    and unpack it.
 2. Install the server's Python packages:
 
@@ -86,12 +90,21 @@ Anthropic-compatible client at it.
 | `kv` | The KV cache format: `c2b` (compressed, the smallest) or `nvfp4`. |
 | `max-context` | The longest conversation a slot holds, in tokens. |
 | `max-running` | How many requests decode at once (the slots). |
+| `prefill-between` | The chunk size, in tokens, of a prompt read while other requests decode. `0` reads the whole prompt at once. |
 | `conversation-cache-mib` | RAM for conversations that left the GPU. |
 | `conversation-cache-disk-mib`, `conversation-cache-dir` | SSD space and folder for conversations kept across restarts. `0` turns the SSD tier off. |
 
+## Manual
+
+- [Running the server](manual/running.md)
+- [Configuration](manual/configuration.md)
+- [Qwen4-35B-A3B](manual/qwen4.md)
+- [The KV cache and the conversation cache](manual/cache.md)
+- [Building from source](manual/building.md)
+
 ## Building from source
 
-See [building](docs/building.md). Release builds include only the Qwen4 engine for Windows x64.
+See [building](manual/building.md). Release builds include only the Qwen4 engine for Windows x64.
 
 ## Credits
 
