@@ -1,6 +1,6 @@
 <h1 align="center"><img src="assets/densillion-logo.png" alt="Densillion" width="520"></h1>
 
-<p align="center">A local inference server for <b>Qwen4-35B-A3B</b> on Windows, built around a small, tightly packed KV cache.</p>
+<p align="center">An inference engine made for <b>Qwen4-35B-A3B</b> on <b>NVIDIA Blackwell</b> GPUs, built around the <b>QuarkKV</b> compressed KV cache.</p>
 
 > [!IMPORTANT]
 > **Densillion is for Windows with Qwen4 only, on one GPU.** It supports Windows x64, the Qwen4-35B-A3B model and an NVIDIA
