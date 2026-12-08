@@ -238,7 +238,23 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     basalt::core::qsa_set_kv_hybrid(o.kv == "k8v4");   // K8V4: INT8 K + rotated Q4_0 V, 816 B/cell
     basalt::core::qsa_set_kv_k8v5(o.kv == "k8v5");     // K8V5: rotated Q8_0 K + rotated Q5_1 V, 928 B/cell
     const bool quark = cli::kv_is_quark(o.kv);         // QuarkKV: trellis-coded K/V (kv_seal.hpp)
-    basalt::core::qsa_set_kv_quark(quark);
+    int quark_format = 0;
+    bool key_signs = true;
+    if (quark) {
+        // a test build's measurement switches (not in the help): other bit widths, and the keys without their signs
+        const char* bits = cli::kv_test_build() ? std::getenv("BASALT_QUARK_BITS") : nullptr;
+        const char* signs = cli::kv_test_build() ? std::getenv("BASALT_QUARK_SIGNS") : nullptr;
+        quark_format = cli::kv_quark_format(bits);
+        key_signs = signs == nullptr || std::string(signs) != "0";
+        if (quark_format < 0) {
+            basalt::log::error("basalt generate", "BASALT_QUARK_BITS is kKvV, K and V from 2 to 4 (got %s)", bits);
+            return 2;
+        }
+        if (quark_format != 0x32 || !key_signs)
+            basalt::log::warn("basalt generate", "measurement mode: QuarkKV at k%dv%d, key signs %s",
+                              quark_format >> 4, quark_format & 15, key_signs ? "on" : "off");
+    }
+    basalt::core::qsa_set_kv_quark(quark_format, key_signs);
     if (quark) {
         // the sealed blocks are not copied between cards yet: no layer split
         if (split_mode) {

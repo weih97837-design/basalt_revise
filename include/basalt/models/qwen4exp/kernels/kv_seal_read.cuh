@@ -31,12 +31,12 @@ __device__ __forceinline__ void seal_load(const QsaAttnPools& p, bool value, lon
                                           int d0, float* out) {
     const long long id = row & ~kSealedRow;
     const int cell = (int) (id / kv_heads), kvh = (int) (id % kv_heads);
-    const int b = value ? seal::VALUE_BITS : seal::KEY_BITS;
+    const int b = value ? seal::value_bits(p.quark) : seal::key_bits(p.quark);
     const int rel = cell - p.seal_sink_pages * page_size;
     const int t = rel % seal::BLOCK;
     const uint8_t* blk = p.seal_store + (size_t) (rel / seal::BLOCK) * (size_t) p.seal_stride +
-                         (value ? (size_t) kv_heads * seal::KEY_BYTES + (size_t) kvh * seal::VALUE_BYTES
-                                : (size_t) kvh * seal::KEY_BYTES);
+                         (value ? (size_t) kv_heads * seal::key_bytes(p.quark) + (size_t) kvh * seal::value_bytes(p.quark)
+                                : (size_t) kvh * seal::key_bytes(p.quark));
     const int cbn = seal::code_bytes(b), words = cbn / 4;
     const uint32_t* code = reinterpret_cast<const uint32_t*>(blk + (size_t) t * cbn);
     const uint8_t* scales = blk + (size_t) seal::BLOCK * cbn;
@@ -44,7 +44,7 @@ __device__ __forceinline__ void seal_load(const QsaAttnPools& p, bool value, lon
     const float a = seal::from_bf16(__ldg(reinterpret_cast<const uint16_t*>(scales) + t));
     const float m = seal::from_bf16(__ldg(reinterpret_cast<const uint16_t*>(mean + seal::D / 2)));
     if constexpr (N == 8) {
-        // The eight windows span at most 7 * 3 + 10 = 31 bits from an offset of at most 24: two code words, read once.
+        // The eight windows span at most 7 * 4 + 10 = 38 bits from an offset of at most 24: two code words, read once.
         // The eight means are one word. (The windows past the row's end wrap to its first word.)
         const int bit = b * d0, i = bit >> 5;
         const unsigned long long two =

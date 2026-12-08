@@ -20,9 +20,9 @@ inline constexpr int kKvSealRing = 512;   ///< cells of the dense ring
 inline constexpr int kKvSealLag = 208;    ///< a block is sealed once it ends this far behind the head (draft rollback)
 
 /// Bytes of the store for `max_cells` cells of one layer.
-uint64_t kv_seal_store_bytes(const QsaShapes& s, int64_t max_cells);
+uint64_t kv_seal_store_bytes(const QsaShapes& s, int format, int64_t max_cells);
 /// Device scratch of a seal step over `n_seg` sequences (also the unit of the prompt path's batches).
-uint64_t kv_seal_scratch_bytes(const QsaShapes& s, int n_seg);
+uint64_t kv_seal_scratch_bytes(const QsaShapes& s, int format, int n_seg);
 
 /// After a window's appends: seal at most one block of a sequence that has fallen kKvSealLag behind. `step` is the
 /// window's last row. Capturable.

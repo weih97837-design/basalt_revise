@@ -40,7 +40,7 @@ struct KvHostPools {
     uint8_t* v_q4 = nullptr;
     uint8_t* k_q80 = nullptr;     ///< k8v5 mode (kv_k8v5.hpp): block_q8_0_kv K + block_q5_1_kv V
     uint8_t* v_q51 = nullptr;
-    /// QuarkKV (kv_seal.hpp). `quark` 0: not used. Otherwise the FP16 `k_pool`/`v_pool` above are DEVICE
+    /// QuarkKV (kv_seal.hpp). `quark` 0: not used, else the format (seal_codec.hpp). Otherwise the FP16 `k_pool`/`v_pool` above are DEVICE
     /// memory holding only the dense blocks - the first `sink_blocks` and a ring of `ring_blocks` - and the blocks of
     /// the cells [sink, *sealed) are in `store`, compressed.
     int32_t quark = 0;

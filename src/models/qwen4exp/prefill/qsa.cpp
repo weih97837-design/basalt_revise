@@ -290,7 +290,7 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
     // the chunk's blocks that are far enough behind into the store, before the next layer takes the stage
     if (sealed)
         basalt::kernels::kv_seal_prefill(st.host, m.stage, p0 + T, s, m.stage.store,
-                                         detail::kSealPrefillUnits * basalt::kernels::kv_seal_scratch_bytes(s, 1),
+                                         detail::kSealPrefillUnits * basalt::kernels::kv_seal_scratch_bytes(s, st.quark, 1),
                                          m.cs);
     // the o-projection: from the plane the attention filled (rows_i8), else from its FP16 rows
     if (!dense_proj(m.gemm, g.native_dense, v, rows_i8 ? nullptr : m.attn_h, T, {{"attn_output.weight", wo, m.bo}}, err,

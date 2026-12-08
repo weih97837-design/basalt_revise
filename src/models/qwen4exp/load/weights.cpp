@@ -116,7 +116,7 @@ int weights(Context& context) {
     }
     // QuarkKV: a sign flip of the keys before their Hadamard rotation (seal::key_signs).  Applied to the Q
     // and K norms' weights, it reaches every path that makes a q or a k, before the first graph is captured.
-    if (basalt::core::qsa_kv_quark()) {
+    if (basalt::core::qsa_kv_quark() != 0 && basalt::core::qsa_kv_key_signs()) {
         int8_t sign[basalt::kernels::seal::D];
         basalt::kernels::seal::key_signs(sign, (int) basalt::kernels::qsa_real_shapes().n_rot);
         std::vector<float> w((size_t) basalt::kernels::seal::D);

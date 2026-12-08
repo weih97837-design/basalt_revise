@@ -146,16 +146,17 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
         struct KvFlagGuard {
             bool hybrid, int8, k8v5;
             int64_t elastic;
-            bool quark;
+            int quark;
+            bool key_signs;
             ~KvFlagGuard() {
                 qsa_set_kv_int8(int8);
                 qsa_set_kv_hybrid(hybrid);
                 qsa_set_kv_k8v5(k8v5);
                 qsa_set_kv_elastic(elastic);
-                qsa_set_kv_quark(quark);
+                qsa_set_kv_quark(quark, key_signs);
             }
-        } kv_flags{qsa_kv_hybrid(), qsa_kv_int8(), qsa_kv_k8v5(), qsa_kv_elastic(), qsa_kv_quark()};
-        qsa_set_kv_quark(false);
+        } kv_flags{qsa_kv_hybrid(), qsa_kv_int8(), qsa_kv_k8v5(), qsa_kv_elastic(), qsa_kv_quark(), qsa_kv_key_signs()};
+        qsa_set_kv_quark(0);
         qsa_set_kv_hybrid(false);
         qsa_set_kv_k8v5(false);
         if (kv_flags.hybrid || kv_flags.k8v5 || kv_flags.quark) qsa_set_kv_int8(true);   // the drafter under k8v4/k8v5/quark: plain INT8

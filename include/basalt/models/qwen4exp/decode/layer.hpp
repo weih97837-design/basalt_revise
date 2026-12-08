@@ -243,7 +243,7 @@ struct QsaState {
     /// in VRAM, `map` resolves the selection's blocks on device. 2: a ring (the MTP drafter's window) - `n_slots`
     /// pages at `block % n_slots`, with the host copy for a resume. The pool pointers above point at the slots.
     int kv_mode = 0;
-    /// --kv quark (kv_seal.hpp), kv_mode 3: 1, else 0. The pools above are then the rotated FP16 sink and
+    /// --kv quark (kv_seal.hpp), kv_mode 3: the format (seal_codec.hpp), else 0. The pools above are then the rotated FP16 sink and
     /// ring, the page table is all -1, `host` names the same pools with the ring's addressing plus the code store, and
     /// `seal_scratch` is the one-sequence seal step's.
     int quark = 0;
@@ -302,9 +302,11 @@ uint64_t qsa_kv_host_bytes();
 /// session; default off.
 void qsa_set_kv_int8(bool enabled);
 /// QuarkKV, the trellis-coded K/V (kv_seal.hpp). Set before sizing and initializing; excludes the other formats,
-/// streaming and the elastic KV.
-void qsa_set_kv_quark(bool enabled);
-bool qsa_kv_quark();
+/// streaming and the elastic KV.  `format` 0 off, else seal_codec.hpp's (seal::QUARK_K3V2); `key_signs` also flips the
+/// keys' signs at load (off only to measure without them).
+void qsa_set_kv_quark(int format, bool key_signs = true);
+int qsa_kv_quark();
+bool qsa_kv_key_signs();
 /// The elastic KV: states initialized while `floor_cells` > 0 (and not streamed, not a ring) put their K/V pools in a
 /// KvArena with the first `floor_cells` cells backed, instead of in the session arena; 0 turns it off.
 void qsa_set_kv_elastic(int64_t floor_cells);

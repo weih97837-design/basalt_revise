@@ -111,7 +111,8 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
     const uint64_t b5 = (b4 + (uint64_t) max_t_ * HSb + 255) & ~255ull;
     // sealed K/V: the seal step's scratch for S sequences, shared by the layers (their steps run in order)
     const uint64_t b6 = (b5 + (uint64_t) std::max<int64_t>(nQ, 1) * S * sizeof(QsaSegSlot) + 255) & ~255ull;
-    const uint64_t seal_bytes = qsa_kv_quark() ? basalt::kernels::kv_seal_scratch_bytes(s, (int) S) : 0;
+    const int quark = qsa_kv_quark();
+    const uint64_t seal_bytes = quark != 0 ? basalt::kernels::kv_seal_scratch_bytes(s, quark, (int) S) : 0;
     if (cudaMalloc(&d, b6 + seal_bytes) != cudaSuccess) {
         err = "verify: the batch buffers do not fit";
         return false;

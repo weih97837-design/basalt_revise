@@ -31,14 +31,15 @@ SEAL_HD constexpr int block_bytes(int b) {
     return BLOCK * code_bytes(b) + BLOCK * 2 + RECORD_BYTES;
 }
 
-// QuarkKV (--kv quark), the engine's one format of this codec: keys at 3 bits a value, values at 2 (K3V2 - attention
-// suffers more from a coarse key than from a coarse value).  A seal block in the store is every KV head's key block,
-// then every head's value block.
-constexpr int KEY_BITS = 3;
-constexpr int VALUE_BITS = 2;
-constexpr int KEY_BYTES = block_bytes(KEY_BITS);
-constexpr int VALUE_BYTES = block_bytes(VALUE_BITS);
-constexpr int HEAD_BYTES = KEY_BYTES + VALUE_BYTES;
+// A K/V format: the keys' bits a value << 4 | the values'.  QuarkKV (--kv quark) is K3V2 - attention suffers more
+// from a coarse key than from a coarse value; the other widths are for measurements only (BASALT_QUARK_BITS).  A seal
+// block in the store is every KV head's key block, then every head's value block.
+constexpr int QUARK_K3V2 = 0x32;
+SEAL_HD constexpr int key_bits(int f) { return f >> 4; }
+SEAL_HD constexpr int value_bits(int f) { return f & 15; }
+SEAL_HD constexpr int key_bytes(int f) { return block_bytes(key_bits(f)); }
+SEAL_HD constexpr int value_bytes(int f) { return block_bytes(value_bits(f)); }
+SEAL_HD constexpr int head_bytes(int f) { return key_bytes(f) + value_bytes(f); }
 
 // ---------------------------------------------------------------------------
 // bfloat16 helpers

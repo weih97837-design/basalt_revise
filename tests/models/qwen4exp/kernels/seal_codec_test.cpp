@@ -215,9 +215,9 @@ static void test_key_signs() {
 }
 
 static void test_quark_format() {
-  CHECK(KEY_BITS == 3 && VALUE_BITS == 2, "QuarkKV is K3V2");
-  CHECK(HEAD_BYTES == 1712 + 1200, "a head's seal block: 1712 B of keys, 1200 B of values");
-  CHECK(KEY_BYTES % 16 == 0 && VALUE_BYTES % 16 == 0, "the encoder's two outputs stay 16-byte aligned");
+  CHECK(key_bits(QUARK_K3V2) == 3 && value_bits(QUARK_K3V2) == 2, "QuarkKV is K3V2");
+  CHECK(head_bytes(QUARK_K3V2) == 1712 + 1200, "a head's seal block: 1712 B of keys, 1200 B of values");
+  for (int b : {2, 3, 4}) CHECK(block_bytes(b) % 16 == 0, "the encoder's two outputs stay 16-byte aligned");
 }
 
 int main() {

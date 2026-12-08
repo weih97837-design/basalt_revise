@@ -23,6 +23,8 @@ std::optional<int> resolve_model_options(Options& o, bool multi_gpu);
 
 // Supply the server's seed prompt and check the token input, PLE options and KV format.
 std::optional<int> prepare_input_options(Options& o);
+/// Built with DENSILLION_KV_TEST: the other --kv formats and QuarkKV's measurement switches are open.
+bool kv_test_build();
 
 std::optional<int> validate_kv_streaming(const Options& o);
 

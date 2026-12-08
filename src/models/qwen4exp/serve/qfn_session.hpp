@@ -69,8 +69,11 @@ public:
     bool can_copy_cells_from(const basalt::model::ModelSession& from, int64_t positions) const override;
     basalt::model::Result copy_cells_from(basalt::model::ModelSession& from, int64_t positions) override;
     int64_t disk_row_cells() const override { return basalt::kernels::qsa_real_shapes().idx_block; }
-    std::string disk_identity_words() const override {   // sealed keys are sign-flipped: another K/V than before it
-        return basalt::core::qsa_kv_quark() ? "kv quarkkv k3v2 key_signs 1" : std::string();
+    std::string disk_identity_words() const override {   // sealed K/V of other widths or signs is other K/V
+        const int f = basalt::core::qsa_kv_quark();
+        if (f == 0) return {};
+        return "kv quarkkv k" + std::to_string(f >> 4) + "v" + std::to_string(f & 15) + " key_signs " +
+               (basalt::core::qsa_kv_key_signs() ? "1" : "0");
     }
     basalt::model::Result set_history(const int32_t* tokens, int64_t n) override;
 

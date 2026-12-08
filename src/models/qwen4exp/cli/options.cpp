@@ -57,6 +57,14 @@ std::optional<int> resolve_model_options(Options& o, bool multi_gpu) {
     return std::nullopt;
 }
 
+bool kv_test_build() {
+#ifdef DENSILLION_KV_TEST
+    return true;
+#else
+    return false;
+#endif
+}
+
 std::optional<int> prepare_input_options(Options& o) {
     bool have_tokens = !o.tokens.empty();
     if (o.prefill_auto && o.expert_profile.empty()) {
@@ -81,12 +89,15 @@ std::optional<int> prepare_input_options(Options& o) {
         basalt::log::error("basalt generate", "invalid --ple-io/--ple-row-cache/--ple-inflight/--ple-delay-us");
         return 2;
     }
-    if (o.kv.empty()) o.kv = "fp16";
+    if (o.kv.empty()) o.kv = "quark";
     if (o.kv == "q4") o.kv = "q4_0";
     if (o.kv == "quarkkv") o.kv = "quark";
-    if (o.kv != "fp16" && o.kv != "int8" && o.kv != "q4_0" && o.kv != "nvfp4" && o.kv != "k8v4" && o.kv != "k8v5" &&
-        !kv_is_quark(o.kv)) {
-        basalt::log::error("basalt generate", "--kv must be fp16, int8, q4_0, nvfp4, k8v4, k8v5 or quark");
+    if (!kv_accepted(o.kv, kv_test_build())) {
+        if (kv_test_build())
+            basalt::log::error("basalt generate", "--kv must be fp16, int8, q4_0, nvfp4, k8v4, k8v5 or quark");
+        else
+            basalt::log::error("basalt generate", "--kv %s: this build's K/V is QuarkKV (--kv quark, or leave --kv out)",
+                               o.kv.c_str());
         return 2;
     }
     return std::nullopt;

@@ -24,8 +24,8 @@ void check(const char* what) {
 
 uint64_t align16(uint64_t n) { return (n + 15) & ~15ull; }
 
-// The scratch of `n` sequences: float rows [K, V][n][heads][16][256], codes [n][heads][KEY_BYTES] and then
-// [n][heads][VALUE_BYTES] (the two widths are two runs of the encoder), a gate each.
+// The scratch of `n` sequences: float rows [K, V][n][heads][16][256], codes [n][heads][key_bytes] and then
+// [n][heads][value_bytes] (the two widths are two runs of the encoder), a gate each.
 struct Scratch {
     float* x_k;
     float* x_v;
@@ -33,20 +33,20 @@ struct Scratch {
     uint8_t* out_v;
     int32_t* gate;
 };
-Scratch scratch_of(void* base, int heads, int n) {
+Scratch scratch_of(void* base, int format, int heads, int n) {
     const uint64_t half = (uint64_t) n * heads * seal::BLOCK * seal::D;
     const uint64_t xb = align16(2 * half * sizeof(float));
-    const uint64_t ob = align16((uint64_t) n * heads * seal::HEAD_BYTES);
+    const uint64_t ob = align16((uint64_t) n * heads * seal::head_bytes(format));
     uint8_t* p = (uint8_t*) base;
-    return {(float*) p, (float*) p + half, p + xb, p + xb + (uint64_t) n * heads * seal::KEY_BYTES,
+    return {(float*) p, (float*) p + half, p + xb, p + xb + (uint64_t) n * heads * seal::key_bytes(format),
             (int32_t*) (p + xb + ob)};
 }
 
-void encode(const Scratch& sc, int n_blocks, const float* cb, void* stream, const int32_t* gate = nullptr,
+void encode(const Scratch& sc, int format, int n_blocks, const float* cb, void* stream, const int32_t* gate = nullptr,
             int per_gate = 1) {
     // the rows in the ring are rotated already (no signs here)
-    seal_encode_blocks(sc.x_k, n_blocks, seal::KEY_BITS, cb, nullptr, sc.out_k, stream, gate, per_gate);
-    seal_encode_blocks(sc.x_v, n_blocks, seal::VALUE_BITS, cb, nullptr, sc.out_v, stream, gate, per_gate);
+    seal_encode_blocks(sc.x_k, n_blocks, seal::key_bits(format), cb, nullptr, sc.out_k, stream, gate, per_gate);
+    seal_encode_blocks(sc.x_v, n_blocks, seal::value_bits(format), cb, nullptr, sc.out_v, stream, gate, per_gate);
 }
 
 // Thread tid's share of cells [first, first + 16) of one sequence into its key and value rows x[head][cell][d].
@@ -101,7 +101,7 @@ __global__ void step_finish_kernel(QsaSegTable t, KvHostPools host, int heads, S
         if (!seg_job(t, j, host, row)) return;
     }
     const int first = *host.sealed;
-    const int kb = heads * seal::KEY_BYTES, vb = heads * seal::VALUE_BYTES;
+    const int kb = heads * seal::key_bytes(host.quark), vb = heads * seal::value_bytes(host.quark);
     const uint8_t* keys = sc.out_k + (size_t) j * kb;
     const uint8_t* values = sc.out_v + (size_t) j * vb;
     uint8_t* dst = host.store + (size_t) ((first - kKvSealSink) / seal::BLOCK) * (size_t) host.store_stride;
@@ -159,26 +159,26 @@ template <bool SEG>
 void step_launch(const QsaSegTable& t, const KvHostPools& host, int n_seg, const int32_t* steps, const QsaShapes& s,
                  void* scratch, void* stream) {
     const int heads = (int) s.n_head_kv;
-    const Scratch sc = scratch_of(scratch, heads, n_seg);
+    const Scratch sc = scratch_of(scratch, host.quark, heads, n_seg);
     cudaStream_t st = (cudaStream_t) stream;
     step_gather_kernel<SEG><<<n_seg, 256, 0, st>>>(t, host, steps, heads, (int) s.page_size, sc);
     check("step gather");
-    encode(sc, n_seg * heads, host.codebook, stream, sc.gate, heads);   // nothing to seal: four empty launches
+    encode(sc, host.quark, n_seg * heads, host.codebook, stream, sc.gate, heads);   // nothing to seal: four empty launches
     step_finish_kernel<SEG><<<n_seg, 256, 0, st>>>(t, host, heads, sc);
     check("step finish");
 }
 
 }  // namespace
 
-uint64_t kv_seal_store_bytes(const QsaShapes& s, int64_t max_cells) {
+uint64_t kv_seal_store_bytes(const QsaShapes& s, int format, int64_t max_cells) {
     const int64_t blocks = std::max<int64_t>(1, (std::max<int64_t>(0, max_cells - kKvSealSink) + seal::BLOCK - 1) / seal::BLOCK);
-    return (uint64_t) blocks * (uint64_t) s.n_head_kv * (uint64_t) seal::HEAD_BYTES;
+    return (uint64_t) blocks * (uint64_t) s.n_head_kv * (uint64_t) seal::head_bytes(format);
 }
 
-uint64_t kv_seal_scratch_bytes(const QsaShapes& s, int n_seg) {
+uint64_t kv_seal_scratch_bytes(const QsaShapes& s, int format, int n_seg) {
     const int heads = (int) s.n_head_kv;
     return align16((uint64_t) n_seg * heads * 2 * seal::BLOCK * seal::D * sizeof(float)) +
-           align16((uint64_t) n_seg * heads * seal::HEAD_BYTES) + align16((uint64_t) n_seg * sizeof(int32_t));
+           align16((uint64_t) n_seg * heads * seal::head_bytes(format)) + align16((uint64_t) n_seg * sizeof(int32_t));
 }
 
 void kv_seal_step(const KvHostPools& host, const int32_t* step, const QsaShapes& s, void* scratch, void* stream) {
@@ -209,18 +209,18 @@ void kv_seal_prefill(const KvHostPools& host, const KvHostPools& stage, int64_t 
     int64_t count = (n_cells - kKvSealLag - first) / seal::BLOCK;
     if (count <= 0) return;
     const int heads = (int) s.n_head_kv;
-    const size_t kb = (size_t) heads * seal::KEY_BYTES, vb = (size_t) heads * seal::VALUE_BYTES;
-    const int64_t batch = (int64_t) (scratch_bytes / kv_seal_scratch_bytes(s, 1));
+    const size_t kb = (size_t) heads * seal::key_bytes(host.quark), vb = (size_t) heads * seal::value_bytes(host.quark);
+    const int64_t batch = (int64_t) (scratch_bytes / kv_seal_scratch_bytes(s, host.quark, 1));
     if (batch < 1) {
         basalt::log::error("basalt", "kv_seal: the prompt path's scratch holds no seal block");
         std::exit(1);
     }
     for (; count > 0;) {
         const int n = (int) std::min<int64_t>(count, batch);
-        const Scratch sc = scratch_of(scratch, heads, n);
+        const Scratch sc = scratch_of(scratch, host.quark, heads, n);
         prefill_gather_kernel<<<n, 256, 0, st>>>(stage, first, heads, (int) s.page_size, sc);
         check("prefill gather");
-        encode(sc, n * heads, host.codebook, stream);
+        encode(sc, host.quark, n * heads, host.codebook, stream);
         // one row per block: in a shared range the next block is store_stride on, not right behind
         uint8_t* at = host.store + (size_t) ((first - kKvSealSink) / seal::BLOCK) * (size_t) host.store_stride;
         if (cudaMemcpy2DAsync(at, (size_t) host.store_stride, sc.out_k, kb, kb, (size_t) n, cudaMemcpyDeviceToDevice,
