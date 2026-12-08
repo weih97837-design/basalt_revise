@@ -266,7 +266,7 @@ class Service:
     def loaded(self) -> bool:
         return not hasattr(self.engine, "alive") or self.engine.alive()
 
-    _totals_broken = False   # disk errors: print once then stop trying
+    _totals_warned = False   # a failed write is printed once; the next request writes again
 
     def load_totals(self, pricing_cli: set[str] | None = None) -> None:
         """Read saved lifetime counters and pricing on startup.  Called once from server.py after
@@ -301,7 +301,7 @@ class Service:
 
     def _save_totals(self) -> None:
         """Write the lifetime counters to disk after a request finishes.  Call with status_lock held."""
-        if not self.totals_path or self._totals_broken:
+        if not self.totals_path:
             return
         from serve.totals import totals_write_file, totals_with_cost
         try:
@@ -314,8 +314,8 @@ class Service:
             snap["cost_cache_hit_per_million"] = self.cost_cache_hit_per_million
             totals_write_file(self.totals_path, snap)
         except OSError as e:
-            if not self._totals_broken:
-                self._totals_broken = True
+            if not self._totals_warned:
+                self._totals_warned = True
                 print(f"[server] warning: could not write totals to {self.totals_path}: {e}", flush=True)
 
     def reasoning_budget(self, req, *, use_default: bool = True) -> int | None:
