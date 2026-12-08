@@ -73,7 +73,7 @@ public:
         const int f = basalt::core::qsa_kv_quark();
         if (f == 0) return {};
         return "kv quarkkv k" + std::to_string(f >> 4) + "v" + std::to_string(f & 15) + " key_signs " +
-               (basalt::core::qsa_kv_key_signs() ? "1" : "0");
+               (basalt::core::qsa_kv_key_signs() ? "2" : "0");   // (v0.8.2-pre2 wrote "1" on cells without them)
     }
     basalt::model::Result set_history(const int32_t* tokens, int64_t n) override;
 

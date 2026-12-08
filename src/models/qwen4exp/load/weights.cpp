@@ -116,26 +116,39 @@ int weights(Context& context) {
     }
     // QuarkKV: a sign flip of the keys before their Hadamard rotation (seal::key_signs).  Applied to the Q
     // and K norms' weights, it reaches every path that makes a q or a k, before the first graph is captured.
+    // wt.load only queued the reads, so the flip runs after the start's pass has landed the bytes: done here it
+    // would be overwritten by them.
     if (basalt::core::qsa_kv_quark() != 0 && basalt::core::qsa_kv_key_signs()) {
-        int8_t sign[basalt::kernels::seal::D];
-        basalt::kernels::seal::key_signs(sign, (int) basalt::kernels::qsa_real_shapes().n_rot);
-        std::vector<float> w((size_t) basalt::kernels::seal::D);
-        const size_t bytes = w.size() * sizeof(float);
-        size_t flipped = 0;
-        for (const auto& kv : wt.all()) {
-            if (!kv.first.ends_with(".attn_q_norm.weight") && !kv.first.ends_with(".attn_k_norm.weight")) continue;
-            if (kv.second.data == nullptr) continue;
-            if (g.head_dim != basalt::kernels::seal::D ||
-                basalt::core::device_copy(w.data(), kv.second.data, bytes, cudaMemcpyDeviceToHost) != cudaSuccess)
-                return fatal_start_error(o.model + ": cannot read " + kv.first);
-            for (int d = 0; d < basalt::kernels::seal::D; ++d)
-                if (sign[d] < 0) w[(size_t) d] = -w[(size_t) d];
-            if (basalt::core::device_copy(const_cast<void*>(static_cast<const void*>(kv.second.data)), w.data(), bytes,
-                                          cudaMemcpyHostToDevice) != cudaSuccess)
-                return fatal_start_error(o.model + ": cannot write " + kv.first);
-            ++flipped;
-        }
-        if (flipped == 0) return fatal_start_error(o.model + ": no Q and K norms for the sealed K/V's key signs");
+        context.after->push_back([&wt, &o, &g](std::string& e) {
+            int8_t sign[basalt::kernels::seal::D];
+            basalt::kernels::seal::key_signs(sign, (int) basalt::kernels::qsa_real_shapes().n_rot);
+            std::vector<float> w((size_t) basalt::kernels::seal::D);
+            const size_t bytes = w.size() * sizeof(float);
+            size_t flipped = 0;
+            for (const auto& kv : wt.all()) {
+                if (!kv.first.ends_with(".attn_q_norm.weight") && !kv.first.ends_with(".attn_k_norm.weight")) continue;
+                if (kv.second.data == nullptr) continue;
+                if (g.head_dim != basalt::kernels::seal::D ||
+                    basalt::core::device_copy(w.data(), kv.second.data, bytes, cudaMemcpyDeviceToHost) != cudaSuccess) {
+                    e = o.model + ": cannot read " + kv.first;
+                    return false;
+                }
+                for (int d = 0; d < basalt::kernels::seal::D; ++d)
+                    if (sign[d] < 0) w[(size_t) d] = -w[(size_t) d];
+                if (basalt::core::device_copy(const_cast<void*>(static_cast<const void*>(kv.second.data)), w.data(), bytes,
+                                              cudaMemcpyHostToDevice) != cudaSuccess) {
+                    e = o.model + ": cannot write " + kv.first;
+                    return false;
+                }
+                ++flipped;
+            }
+            if (flipped == 0) {
+                e = o.model + ": no Q and K norms for the sealed K/V's key signs";
+                return false;
+            }
+            basalt::log::info("basalt generate", "QuarkKV: key signs applied to %zu Q and K norms", flipped);
+            return true;
+        });
     }
     basalt::log::info("basalt generate", "%llu MiB of weights from %s laid out in %.1f s (%zu tensors "
                          "skipped: served from the source tensors)",
