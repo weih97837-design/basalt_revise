@@ -10,6 +10,8 @@
 #include "basalt/kernels/cpu/exl3_cpu.hpp"
 #include "basalt/kernels/exl3_kernels.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
+#include "basalt/models/qwen4exp/kernels/seal.hpp"
+#include "basalt/models/qwen4exp/kernels/seal_codec.hpp"
 #include "basalt/platform/compiler.hpp"
 #include "basalt/platform/file.hpp"
 #include "context.hpp"
@@ -250,6 +252,15 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
         if (quark_format < 0) {
             basalt::log::error("basalt generate", "BASALT_QUARK_BITS is kKvV, K and V from 2 to 4 (got %s)", bits);
             return 2;
+        }
+        const char* tries = cli::kv_test_build() ? std::getenv("BASALT_QUARK_TRIES") : nullptr;
+        const char* patches = cli::kv_test_build() ? std::getenv("BASALT_QUARK_PATCHES") : nullptr;
+        if (tries != nullptr || patches != nullptr) {
+            const int n = tries != nullptr ? std::atoi(tries) : basalt::kernels::seal::SCALE_TRIES;
+            const bool on = patches == nullptr || std::string(patches) != "0";
+            basalt::kernels::seal_set_encoder(n, on);
+            basalt::log::warn("basalt generate", "measurement mode: QuarkKV's encoder with %d scale tries, patches %s",
+                              n, on ? "on" : "off");
         }
         if (bits != nullptr || signs != nullptr)
             basalt::log::warn("basalt generate", "measurement mode: QuarkKV at k%dv%d, key signs %s",

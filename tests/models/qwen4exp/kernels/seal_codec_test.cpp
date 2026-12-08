@@ -216,6 +216,36 @@ static void test_encode_cost() {
   }
 }
 
+// The record's patches: they change PATCHES values at most, they lower the error, and a block with the bytes zero
+// (an earlier version's) decodes without them.
+static void test_patches() {
+  float cb[CODEBOOK];
+  build_codebook(cb);
+  std::mt19937 rng(91u);
+  std::normal_distribution<float> nd(0.0f, 1.0f);
+  for (int b = 2; b <= 4; ++b) {
+    std::vector<float> x(BLOCK * D), with(BLOCK * D), without(BLOCK * D);
+    for (auto& v : x) v = nd(rng);
+    for (int j = 0; j < PATCHES; ++j) x[(j * 2) * D + 5 + 31 * j] += 7.0f;   // values the codebook cannot reach
+    std::vector<uint8_t> buf(block_bytes(b));
+    encode_block(x.data(), b, cb, buf.data());
+    decode_block(buf.data(), b, cb, with.data());
+    std::vector<uint8_t> zeroed = buf;
+    std::memset(zeroed.data() + BLOCK * code_bytes(b) + BLOCK * 2 + PATCH_AT, 0, 2 * PATCHES);
+    decode_block(zeroed.data(), b, cb, without.data());
+    double e_with = 0.0, e_without = 0.0;
+    int changed = 0;
+    for (int i = 0; i < BLOCK * D; ++i) {
+      e_with += double(x[i] - with[i]) * (x[i] - with[i]);
+      e_without += double(x[i] - without[i]) * (x[i] - without[i]);
+      changed += with[i] != without[i];
+    }
+    std::printf("patches b=%d: %d values changed, squared error %.3f -> %.3f\n", b, changed, e_without, e_with);
+    CHECK(changed >= 1 && changed <= PATCHES, "the patches change PATCHES values at most");
+    CHECK(e_with < e_without, "the patches lower the error");
+  }
+}
+
 static void test_key_signs() {
   int8_t s[D];
   key_signs(s, 64);
@@ -243,6 +273,7 @@ static void test_quark_format() {
 int main() {
   test_quark_format();
   test_encode_cost();
+  test_patches();
   test_key_signs();
   test_codebook();
   test_rotation();

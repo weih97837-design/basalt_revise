@@ -24,6 +24,9 @@ namespace basalt::kernels {
 
 namespace {
 
+int g_tries = seal::SCALE_TRIES;   // seal_set_encoder
+bool g_patches = true;
+
 constexpr int SEAL_D = 256;
 constexpr int SEAL_BLOCK = 16;
 constexpr int SEAL_L = 10;
@@ -187,7 +190,7 @@ seal_viterbi_kernel(const float* __restrict__ x,
                     const int8_t* __restrict__ signs,
                     const uint8_t* __restrict__ in,
                     const float* __restrict__ cb,
-                    uint8_t* __restrict__ out, const int32_t* gates, int blocks_per_gate) {
+                    uint8_t* __restrict__ out, const int32_t* gates, int blocks_per_gate, int tries) {
     if (gates != nullptr && gates[(blockIdx.x >> 4) / blocks_per_gate] == 0) return;
     constexpr int b = B;
     constexpr int SH = SEAL_L - b;
@@ -262,7 +265,7 @@ seal_viterbi_kernel(const float* __restrict__ x,
     // as seal::encode_block: every scale try codes the row; the one with the smallest error stays in codebuf
     uint16_t best_sc = 0;
     float best_err = 0.0f;
-    for (int k = 0; k < seal::SCALE_TRIES; ++k) {
+    for (int k = 0; k < tries; ++k) {
         const uint16_t sc = seal::to_bf16(rho * (seal::scale_gain(b) * 0.5f * seal::scale_try(k)));
         const float a = seal::from_bf16(sc);
         if (a == 0.0f) break;
@@ -393,12 +396,102 @@ seal_decode_kernel(const uint8_t* __restrict__ in,
         const float a = seal::from_bf16(sc);
 
         work[tid] = a * cb[seal::window(code, tid, b)] + muhat[tid];
+        const uint16_t* patches = reinterpret_cast<const uint16_t*>(
+            in + bb + static_cast<size_t>(SEAL_BLOCK) * static_cast<size_t>(cbn) + SEAL_BLOCK * 2u + seal::PATCH_AT);
+        for (int j = 0; j < seal::PATCHES; ++j)
+            if (seal::patch_index(patches[j]) == t * SEAL_D + tid) work[tid] += seal::patch_value(patches[j], a);
         __syncthreads();
         seal_fwht256(work);
         work[tid] *= static_cast<float>(signs[tid]);
         out[(static_cast<size_t>(blockIdx.x) * SEAL_BLOCK +
              static_cast<size_t>(t)) * SEAL_D + tid] = work[tid];
         __syncthreads();
+    }
+}
+
+// As the end of seal::encode_block: the block's seal::PATCHES values whose patch removes the most error.  One thread per
+// dimension walks the 16 tokens and keeps its own best; thread 0 takes the block's from those, largest first, equal ones
+// in index order.
+__global__ void __launch_bounds__(256)
+seal_patch_kernel(const float* __restrict__ x, const int8_t* __restrict__ signs, const float* __restrict__ cb,
+                  uint8_t* out, int b, const int32_t* gates, int blocks_per_gate) {
+    if (gates != nullptr && gates[blockIdx.x / blocks_per_gate] == 0) return;
+    extern __shared__ unsigned char smem[];
+    float* work = reinterpret_cast<float*>(smem);
+    float* gains = work + SEAL_D;
+    uint16_t* words = reinterpret_cast<uint16_t*>(gains + SEAL_D * seal::PATCHES);
+
+    const int tid = static_cast<int>(threadIdx.x);
+    const int cbn = seal::code_bytes(b);
+    const size_t bb = static_cast<size_t>(blockIdx.x) * static_cast<size_t>(seal::block_bytes(b));
+    uint8_t* rec = out + bb + static_cast<size_t>(SEAL_BLOCK) * static_cast<size_t>(cbn) + SEAL_BLOCK * 2u;
+
+    uint16_t msc;
+    memcpy(&msc, rec + (SEAL_D / 2), 2);
+    const uint8_t by = rec[tid >> 1];
+    const int u = (tid & 1) ? (by >> 4) : (by & 0xF);
+    const float muhat = seal::from_bf16(msc) * static_cast<float>(u - 8);
+
+    float best_gain[seal::PATCHES];
+    uint16_t best_word[seal::PATCHES];
+    for (int j = 0; j < seal::PATCHES; ++j) {
+        best_gain[j] = 0.0f;
+        best_word[j] = 0;
+    }
+
+    for (int t = 0; t < SEAL_BLOCK; ++t) {
+        const uint8_t* code = out + bb + static_cast<size_t>(t) * static_cast<size_t>(cbn);
+        uint16_t sc;
+        memcpy(&sc, out + bb + static_cast<size_t>(SEAL_BLOCK) * static_cast<size_t>(cbn) + static_cast<size_t>(t) * 2u, 2);
+        const float a = seal::from_bf16(sc);
+
+        __syncthreads();
+        work[tid] = x[(static_cast<size_t>(blockIdx.x) * SEAL_BLOCK + static_cast<size_t>(t)) * SEAL_D + tid];
+        __syncthreads();
+        if (signs != nullptr) {
+            work[tid] *= static_cast<float>(signs[tid]);
+            __syncthreads();
+            seal_fwht256(work);
+        }
+        if (a == 0.0f) continue;
+
+        const float e = work[tid] - muhat;
+        const float diff = seal::sub_rn(e, seal::mul_rn(a, cb[seal::window(code, tid, b)]));
+        float gain = 0.0f;
+        const int q = seal::patch_delta(diff, seal::mul_rn(a, seal::PATCH_STEP), gain);
+        int at = seal::PATCHES;
+        while (at > 0 && gain > best_gain[at - 1]) --at;
+        if (at == seal::PATCHES) continue;
+        for (int j = seal::PATCHES - 1; j > at; --j) {
+            best_gain[j] = best_gain[j - 1];
+            best_word[j] = best_word[j - 1];
+        }
+        best_gain[at] = gain;
+        best_word[at] = static_cast<uint16_t>((t * SEAL_D + tid) | ((q & 15) << 12));
+    }
+
+    for (int j = 0; j < seal::PATCHES; ++j) {
+        gains[tid * seal::PATCHES + j] = best_gain[j];
+        words[tid * seal::PATCHES + j] = best_word[j];
+    }
+    __syncthreads();
+    if (tid != 0) return;
+    uint16_t* dst = reinterpret_cast<uint16_t*>(rec + seal::PATCH_AT);
+    for (int n = 0; n < seal::PATCHES; ++n) {
+        int pick = -1;
+        float top = 0.0f;
+        int index = 0;
+        for (int i = 0; i < SEAL_D * seal::PATCHES; ++i) {
+            const float gain = gains[i];
+            const int at = seal::patch_index(words[i]);
+            if (gain > top || (gain == top && pick >= 0 && at < index)) {
+                pick = i;
+                top = gain;
+                index = at;
+            }
+        }
+        dst[n] = pick >= 0 ? words[pick] : static_cast<uint16_t>(0);
+        if (pick >= 0) gains[pick] = -1.0f;
     }
 }
 
@@ -447,18 +540,28 @@ void seal_encode_blocks(const float* x, int n_blocks, int b, const float* cb,
     switch (b) {
         case 2:
             seal_viterbi_kernel<2><<<grid, SEAL_D, vit_smem, st>>>(
-                x, signs, out, cb, out, gates, blocks_per_gate);
+                x, signs, out, cb, out, gates, blocks_per_gate, g_tries);
             break;
         case 3:
             seal_viterbi_kernel<3><<<grid, SEAL_D, vit_smem, st>>>(
-                x, signs, out, cb, out, gates, blocks_per_gate);
+                x, signs, out, cb, out, gates, blocks_per_gate, g_tries);
             break;
         default:
             seal_viterbi_kernel<4><<<grid, SEAL_D, vit_smem, st>>>(
-                x, signs, out, cb, out, gates, blocks_per_gate);
+                x, signs, out, cb, out, gates, blocks_per_gate, g_tries);
             break;
     }
     seal_check_last("seal_viterbi_kernel launch");
+
+    if (!g_patches) return;   // the record's patch bytes stay as the mean kernel cleared them
+    const size_t patch_smem = SEAL_D * sizeof(float) + SEAL_D * seal::PATCHES * (sizeof(float) + sizeof(uint16_t));
+    seal_patch_kernel<<<n_blocks, SEAL_D, patch_smem, st>>>(x, signs, cb, out, b, gates, blocks_per_gate);
+    seal_check_last("seal_patch_kernel launch");
+}
+
+void seal_set_encoder(int tries, bool patches) {
+    g_tries = tries < 1 ? 1 : tries > seal::SCALE_TRIES ? seal::SCALE_TRIES : tries;
+    g_patches = patches;
 }
 
 void seal_decode_blocks(const uint8_t* in, int n_blocks, int b, const float* cb,
