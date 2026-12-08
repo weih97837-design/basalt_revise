@@ -137,7 +137,7 @@ if (w.has_offset || p.offset != nullptr) {            err = name + ": an S2 form
 // kind therefore comes from the manifest's `source_type`, through the index.
 if (!w.wants_q8k()) {        s_gemv_q8_0_split(x80, p.codes, p.scales, p.offset, y, n_in, n_out, f, stream);        return true;    }    s_gemv_q8k_split(xq8k, p.codes, p.scales, p.offset, y, n_in, n_out, f, stream);    return true;}}
 // namespace
-namespace { int g_kv_quark = 0; bool g_kv_key_signs = true, g_kv_int8 = false, g_kv_q4 = false, g_kv_fp4 = false, g_kv_hybrid = false, g_kv_k8v5 = false; }
+namespace { int g_kv_quark = 0; bool g_kv_key_signs = false, g_kv_int8 = false, g_kv_q4 = false, g_kv_fp4 = false, g_kv_hybrid = false, g_kv_k8v5 = false; }
 void qsa_set_kv_int8(bool enabled) { g_kv_int8 = enabled; }
 void qsa_set_kv_quark(int format, bool key_signs) { g_kv_quark = format; g_kv_key_signs = key_signs; }
 int qsa_kv_quark() { return g_kv_quark; }

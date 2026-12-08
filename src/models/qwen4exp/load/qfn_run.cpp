@@ -239,18 +239,19 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     basalt::core::qsa_set_kv_k8v5(o.kv == "k8v5");     // K8V5: rotated Q8_0 K + rotated Q5_1 V, 928 B/cell
     const bool quark = cli::kv_is_quark(o.kv);         // QuarkKV: trellis-coded K/V (kv_seal.hpp)
     int quark_format = 0;
-    bool key_signs = true;
+    bool key_signs = false;
     if (quark) {
-        // a test build's measurement switches (not in the help): other bit widths, and the keys without their signs
+        // a test build's measurement switches (not in the help): other bit widths, and random signs on the keys
+        // (off: they changed the error of real keys by 0.2% at most, and the output by no more than chance)
         const char* bits = cli::kv_test_build() ? std::getenv("BASALT_QUARK_BITS") : nullptr;
         const char* signs = cli::kv_test_build() ? std::getenv("BASALT_QUARK_SIGNS") : nullptr;
         quark_format = cli::kv_quark_format(bits);
-        key_signs = signs == nullptr || std::string(signs) != "0";
+        key_signs = signs != nullptr && std::string(signs) == "1";
         if (quark_format < 0) {
             basalt::log::error("basalt generate", "BASALT_QUARK_BITS is kKvV, K and V from 2 to 4 (got %s)", bits);
             return 2;
         }
-        if (quark_format != 0x32 || !key_signs)
+        if (bits != nullptr || signs != nullptr)
             basalt::log::warn("basalt generate", "measurement mode: QuarkKV at k%dv%d, key signs %s",
                               quark_format >> 4, quark_format & 15, key_signs ? "on" : "off");
     }

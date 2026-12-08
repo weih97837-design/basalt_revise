@@ -303,8 +303,8 @@ uint64_t qsa_kv_host_bytes();
 void qsa_set_kv_int8(bool enabled);
 /// QuarkKV, the trellis-coded K/V (kv_seal.hpp). Set before sizing and initializing; excludes the other formats,
 /// streaming and the elastic KV.  `format` 0 off, else seal_codec.hpp's (seal::QUARK_K3V2); `key_signs` also flips the
-/// keys' signs at load (off only to measure without them).
-void qsa_set_kv_quark(int format, bool key_signs = true);
+/// keys' signs at load (on only to measure with them).
+void qsa_set_kv_quark(int format, bool key_signs = false);
 int qsa_kv_quark();
 bool qsa_kv_key_signs();
 /// The elastic KV: states initialized while `floor_cells` > 0 (and not streamed, not a ring) put their K/V pools in a
