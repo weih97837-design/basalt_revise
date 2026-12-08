@@ -14,7 +14,29 @@
     return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`;
   };
   const drawn = new WeakMap();
-  const html = (el, h) => { if (el && drawn.get(el) !== h) { el.innerHTML = h; drawn.set(el, h); } };
+  // A redraw changes only what differs, in place: a node the reader is scrolling sideways, selecting in or touching
+  // stays the same node, so the next frame does not throw it back to the start.
+  const patch = (a, b) => {
+    const old = [...a.childNodes], now = [...b.childNodes];
+    now.forEach((y, i) => {
+      const x = old[i];
+      if (!x) a.appendChild(y);
+      else if (x.nodeName !== y.nodeName) a.replaceChild(y, x);
+      else if (x.nodeType === 1) {
+        for (const { name } of [...x.attributes]) if (!y.hasAttribute(name)) x.removeAttribute(name);
+        for (const { name, value } of [...y.attributes]) if (x.getAttribute(name) !== value) x.setAttribute(name, value);
+        patch(x, y);
+      } else if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue;
+    });
+    old.slice(now.length).forEach(x => a.removeChild(x));
+  };
+  const html = (el, h) => {
+    if (!el || drawn.get(el) === h) return;
+    const next = document.createElement("template");
+    next.innerHTML = h;
+    patch(el, next.content);
+    drawn.set(el, h);
+  };
 
   /* a line chart of `values` (oldest first; null is a gap) as an SVG that stretches to its box */
   function spark(values, { area = true, color = "var(--accent)", max = 0 } = {}) {

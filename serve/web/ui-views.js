@@ -184,7 +184,7 @@
       Math.round(frac * 100) + "%</text></svg>" +
       '<div class="v-ring-n">Slot ' + esc(s.id == null ? "?" : s.id) + "</div>" +
       '<div class="v-ring-s ' + st.cls + '">' + esc(st.word) + "</div>" +
-      '<div class="v-ring-t">' + esc(tok) + "</div>" +
+      '<div class="v-ring-t' + (tok === "—" ? "" : " v-on") + '">' + esc(tok) + "</div>" +
       "</div>"
     );
   }
@@ -440,7 +440,7 @@
       '<div class="v-slot-id">Slot ' + esc(s.id == null ? "?" : s.id) + "</div>" +
       '<div class="v-pill ' + st.pill + '">' + esc(st.word) + "</div>" +
       '<div class="v-ctx">' + bar + '<div class="v-ctx-num">' + esc(ctxNum) + "</div></div>" +
-      '<div class="v-slot-tok">' + tok + "</div>" +
+      '<div class="v-slot-tok' + (st.cls === "v-s-gen" && UI.num(s.tok_s) ? " v-on" : "") + '">' + tok + "</div>" +
       sparkBox("v-slot-spark", series, { color: "var(--accent-mid)" }) +
       "</div>" +
       (facts.length
