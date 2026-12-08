@@ -15,7 +15,7 @@ from model_file import ModelFile  # noqa: E402
 from serve.models import chat_protocol, dialect_for  # noqa: E402
 from serve.engine.flags import flag_value  # noqa: E402
 
-VISION_EXE = "pellet-vision"
+VISION_EXE = "densillion-vision"
 # llama.cpp's sampling keys in the GGUF metadata -> the request field each one defaults
 GGUF_SAMPLING = {"general.sampling.temp": "temperature", "general.sampling.top_p": "top_p",
                  "general.sampling.top_k": "top_k", "general.sampling.min_p": "min_p",

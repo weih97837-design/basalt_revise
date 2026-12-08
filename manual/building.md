@@ -1,6 +1,6 @@
-# Building Pellet from source
+# Building Densillion from source
 
-This page covers a source build of Pellet on Windows x64. Pellet serves one model, Qwen4-35B-A3B, so the build below compiles that model only.
+This page covers a source build of Densillion on Windows x64. Densillion serves one model, Qwen4-35B-A3B, so the build below compiles that model only.
 
 ## What you need
 
@@ -46,7 +46,7 @@ With Ninja, `cmake --build build` runs one compile per CPU thread, and a compile
 
 The generator is fixed when a build folder is first configured. To change it, configure into a new folder or delete the old one.
 
-The build fetches nothing. The vendored ggml and llama.cpp parts that Pellet uses, which are the quantization formats, the CPU dot products and MMQ, sit in `src/` and `include/` under the MIT licence in `THIRD_PARTY_LICENSES`.
+The build fetches nothing. The vendored ggml and llama.cpp parts that Densillion uses, which are the quantization formats, the CPU dot products and MMQ, sit in `src/` and `include/` under the MIT licence in `THIRD_PARTY_LICENSES`.
 
 `-DWERROR=ON` turns project warnings into errors.
 
@@ -72,11 +72,11 @@ CUDA 13.2 and newer headers need `/Zc:preprocessor`. The CMakeLists passes it to
 
 A tail over-read is a read past the last byte a tensor owns. The driver hands out device memory in slabs, so a plain `compute-sanitizer --tool memcheck` misses one that lands in a neighbouring allocation's bytes. Run the parity test with `--tool memcheck --padding 65536`, which puts a guard band after every allocation. Run the two controls that plant an over-read first; they must fault, or a green run proves nothing. The sanitizer returns the target's own exit status, so read the error count it prints as well. A target that trips an over-read and still exits 0 is not a pass.
 
-`pellet-bench.exe` reads its prompts from `data/bench`. Run it from the repository root, or pass `--fixtures DIR`.
+`densillion-bench.exe` reads its prompts from `data/bench`. Run it from the repository root, or pass `--fixtures DIR`.
 
 ## What is in the repository
 
-- `src/` and `include/`: the engine, and the tools `pellet-bench.exe`, `pellet-probe.exe` and `pellet-vision.exe`.
+- `src/` and `include/`: the engine, and the tools `densillion-bench.exe`, `densillion-probe.exe` and `densillion-vision.exe`.
 - `serve/`: the Python server with the OpenAI and Anthropic API and the stats page.
 - `tools/`: the converter (`tools/convert/convert.py`), the `.basalt` reader (`model_file.py`), the quality suite (`quality_suite/`), the wikitext KLD gate (`ppl_gate.py`), the greedy-identity check and the tokenizer.
 - `tests/`: parity and unit tests.
@@ -87,7 +87,7 @@ A tail over-read is a read past the last byte a tensor owns. The driver hands ou
 Point the config at a Qwen4-35B-A3B pack. The pack file ends in `.basalt`. Then start the server:
 
 ```powershell
-bin\pellet.exe serve --config pellet_config.json
+bin\densillion.exe serve --config densillion_config.json
 ```
 
 The server listens on 127.0.0.1. See [configuration.md](configuration.md) for the config file, [running.md](running.md) for starting and stopping the server, [qwen4.md](qwen4.md) for the model, and [cache.md](cache.md) for the conversation cache.

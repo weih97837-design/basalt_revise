@@ -1,9 +1,9 @@
 # Configuration file
 
-Pellet reads one JSON file. Start the server with:
+Densillion reads one JSON file. Start the server with:
 
 ```powershell
-bin\pellet.exe serve --config pellet_config.json
+bin\densillion.exe serve --config densillion_config.json
 ```
 
 The server listens on `127.0.0.1`. The web page is at `http://127.0.0.1:<port>/`.
@@ -52,14 +52,14 @@ Precedence: command line, then config file, then defaults. A wrong block or an u
 | Setting | Type, values | Default | What it does |
 |---|---|---|---|
 | `max-context` | tokens | 8192 | Longest context. Every slot reaches it. The KV cache grows with it. |
-| `kv` | `fp16`, `int8`, `nvfp4`, `q4_0`, `k8v4`, `k8v5`, `c2b`, `c3b`, `c4b` | `fp16` | KV storage. Pellet recommends `c2b`. |
+| `kv` | `fp16`, `int8`, `nvfp4`, `q4_0`, `k8v4`, `k8v5`, `c2b`, `c3b`, `c4b` | `fp16` | KV storage. Densillion recommends `c2b`. |
 
 KV formats for Qwen4-35B-A3B:
 
 - `fp16`: the default.
 - `int8`: half of `fp16`'s VRAM.
 - `nvfp4`: about 6.4 KB per token.
-- `c2b`: trellis-coded, about 3.6 KB per token. Pellet recommends this.
+- `c2b`: trellis-coded, about 3.6 KB per token. Densillion recommends this.
 - `c3b`, `c4b`: trellis-coded at 3 or 4 bits a value.
 - `q4_0`: 4-bit after rotation.
 - `k8v4`, `k8v5`: experimental.

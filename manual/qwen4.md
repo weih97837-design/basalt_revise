@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B
 
-Pellet runs one model: Qwen4-35B-A3B. It needs one NVIDIA Blackwell GPU. This page covers the model pack, the context, the drafters, images and video, and the settings that matter for this model.
+Densillion runs one model: Qwen4-35B-A3B. It needs one NVIDIA Blackwell GPU. This page covers the model pack, the context, the drafters, images and video, and the settings that matter for this model.
 
 ## The pack
 
@@ -27,7 +27,7 @@ When the pack is built, `--ple-q nvfp4` writes the n-gram table as NVFP4 instead
 
 On an RTX 5090 (32 GB), with this NVFP4-weight pack and `c2b`, about 2M tokens of context fit in total, across all slots: 8 slots of 256K, 4 of 512K or 2 of 1M (`max-running` × `max-context`), each about 9 GiB of KV. Only 8 × 256K has been tested.
 
-Pellet recommends `c2b`; `nvfp4` is the usual alternative. Every format is listed in [configuration](configuration.md#engine-context-and-kv).
+Densillion recommends `c2b`; `nvfp4` is the usual alternative. Every format is listed in [configuration](configuration.md#engine-context-and-kv).
 
 | Format | Size per token |
 | --- | --- |
@@ -136,7 +136,7 @@ Sampling defaults come from the checkpoint's `generation_config.json`: temperatu
 Start the server with:
 
 ```powershell
-bin\pellet.exe serve --config pellet_config.json
+bin\densillion.exe serve --config densillion_config.json
 ```
 
 It listens on 127.0.0.1. See [configuration](configuration.md) for the full list of keys.

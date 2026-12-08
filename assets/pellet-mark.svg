@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Pellet">
-  <defs><linearGradient id="pellet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5FD8C7"/><stop offset="0.55" stop-color="#0E9F8E"/><stop offset="1" stop-color="#0A7468"/></linearGradient></defs>
-  <rect width="64" height="64" rx="16" fill="#FFFFFF"/>
-  <rect x="0.5" y="0.5" width="63" height="63" rx="15.5" fill="none" stroke="#DCE3E7"/>
-  <circle cx="47.68" cy="41.05" r="8.6" fill="#C3CDD5"/><circle cx="32.00" cy="50.10" r="8.6" fill="#AEBBC6"/><circle cx="16.32" cy="41.05" r="8.6" fill="#C3CDD5"/><circle cx="16.32" cy="22.95" r="8.6" fill="#AEBBC6"/><circle cx="32.00" cy="13.90" r="8.6" fill="#D2DAE0"/><circle cx="47.68" cy="22.95" r="8.6" fill="#AEBBC6"/><circle cx="32" cy="32" r="8.6" fill="url(#pellet)"/>
-</svg>

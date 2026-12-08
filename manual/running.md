@@ -2,9 +2,9 @@
 
 ## Install
 
-Pellet runs on Windows x64 only, with one NVIDIA Blackwell GPU. You need Windows 10 1903 or newer, a GPU of compute capability 12.0 such as an RTX 5090, a CUDA 13 driver, and Python 3.12 or newer. Leave enough RAM free for the experts that do not fit in VRAM.
+Densillion runs on Windows x64 only, with one NVIDIA Blackwell GPU. You need Windows 10 1903 or newer, a GPU of compute capability 12.0 such as an RTX 5090, a CUDA 13 driver, and Python 3.12 or newer. Leave enough RAM free for the experts that do not fit in VRAM.
 
-Download `pellet-<version>-windows-x64.zip` from https://github.com/weih97837-design/pellet/releases and unpack it. The archive holds no CUDA libraries and no Python environment.
+Download `densillion-<version>-windows-x64.zip` from https://github.com/weih97837-design/densillion/releases and unpack it. The archive holds no CUDA libraries and no Python environment.
 
 Then create a virtual environment and install the requirements:
 
@@ -19,10 +19,10 @@ Get the weights from the [Qwen4-35B-A3B model pack](https://huggingface.co/jesdg
 
 ## Start
 
-Write `pellet_config.json`, then run:
+Write `densillion_config.json`, then run:
 
 ```powershell
-bin\pellet.exe serve --config pellet_config.json
+bin\densillion.exe serve --config densillion_config.json
 ```
 
 The server listens on 127.0.0.1. The port is `server.port`, 8080 by default.
@@ -112,7 +112,7 @@ Qwen4-35B-A3B reads video when image input is on. A user message names a video t
 
 Frames are sampled as the model's own processor samples them: 2 a second, 4 to 768, evenly spaced. A part may set `fps` (up to 60) and `max_frames` (4 to 768). All frames are scaled to one size so the whole video fits `video-max-tokens`, which for this model is 12,288 image tokens. Audio and rotation metadata are not read, so a phone's portrait clip arrives sideways.
 
-Decoding uses FFmpeg 6, 7, 8 or 9 from the machine. On Windows, put the shared FFmpeg build beside `pellet.exe` or in a `PATH` directory. The current directory is never searched. Without it, video is off, and the server says why at start. A video may be 1 GiB.
+Decoding uses FFmpeg 6, 7, 8 or 9 from the machine. On Windows, put the shared FFmpeg build beside `densillion.exe` or in a `PATH` directory. The current directory is never searched. Without it, video is off, and the server says why at start. A video may be 1 GiB.
 
 ## Conversations across restarts
 

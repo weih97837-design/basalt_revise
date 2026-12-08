@@ -1,10 +1,10 @@
-<p align="center"><img src="assets/pellet-mark.svg" alt="Pellet" width="96"></p>
+<p align="center"><img src="assets/densillion-mark.svg" alt="Densillion" width="96"></p>
 
-<h1 align="center">Pellet</h1>
+<h1 align="center">Densillion</h1>
 
 <p align="center">A local inference server for <b>Qwen4-35B-A3B</b> on Windows, built around a small, tightly packed KV cache.</p>
 
-Pellet runs Qwen4-35B-A3B on one NVIDIA Blackwell GPU (compute capability 12.0, such as the RTX 5090) under Windows x64.
+Densillion runs Qwen4-35B-A3B on one NVIDIA Blackwell GPU (compute capability 12.0, such as the RTX 5090) under Windows x64.
 The experts that do not fit in VRAM stay in system RAM. The server speaks the OpenAI and Anthropic APIs and has a web
 page that shows requests, slots, hardware and logs.
 
@@ -43,7 +43,7 @@ Measured on an RTX 5090 with the C2B cache:
 
 ## Quick start
 
-1. Download `pellet-<version>-windows-x64.zip` from the [releases](https://github.com/weih97837-design/pellet/releases)
+1. Download `densillion-<version>-windows-x64.zip` from the [releases](https://github.com/weih97837-design/densillion/releases)
    and unpack it.
 2. Install the server's Python packages:
 
@@ -52,7 +52,7 @@ Measured on an RTX 5090 with the C2B cache:
    ```
 
 3. Download the [Qwen4-35B-A3B model pack](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt) into a `models` folder.
-4. Write `pellet_config.json`, with `model` set to the pack file you downloaded:
+4. Write `densillion_config.json`, with `model` set to the pack file you downloaded:
 
    ```json
    {
@@ -77,7 +77,7 @@ Measured on an RTX 5090 with the C2B cache:
 5. Start the server:
 
    ```powershell
-   bin\pellet.exe serve --config pellet_config.json
+   bin\densillion.exe serve --config densillion_config.json
    ```
 
 The server listens on 127.0.0.1. Open `http://127.0.0.1:8080` for the monitor page, or point any OpenAI- or
@@ -121,7 +121,7 @@ See [building](manual/building.md). Release builds include only the Qwen4 engine
 
 ## Credits
 
-Pellet is a fork of an MIT-licensed project; the original copyright notice is kept in [LICENSE](LICENSE). It also
+Densillion is a fork of an MIT-licensed project; the original copyright notice is kept in [LICENSE](LICENSE). It also
 adapts code from [Strata](https://github.com/Niko1221/Strata) (MIT), [Infernix](https://github.com/Wallawalla47/Infernix)
 (Apache-2.0), [ggml and llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) and
 [NInfer](https://github.com/Neroued/ninfer) (Apache-2.0); their licences are in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).

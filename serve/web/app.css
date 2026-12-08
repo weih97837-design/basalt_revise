@@ -2,7 +2,7 @@
 @font-face { font-family: "Geist Mono"; font-weight: 100 900; font-display: swap; src: url(../fonts/geist-mono-latin-wght.woff2) format("woff2"); }
 
 :root {
-  /* Pellet: a light, quiet ground; one teal accent. The --basalt-* names are kept (the rules below use them) and now
+  /* Densillion: a light, quiet ground; one teal accent. The --basalt-* names are kept (the rules below use them) and now
      run from the page's ground (950) to its strongest grey (300). */
   --basalt-950: #F6F8F9; --basalt-900: #FFFFFF; --basalt-800: #EDF1F3; --basalt-700: #DCE3E7; --basalt-500: #8B97A2; --basalt-300: #4B5663;
   --ember: #0E9F8E; --ember-hot: #4CCFBE; --ember-deep: #0A7468;

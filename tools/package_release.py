@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Packs a built tree into the release archive: pellet-<tag>-<platform>.tar.gz (linux-*) or .zip (windows-*).
+"""Packs a built tree into the release archive: densillion-<tag>-<platform>.tar.gz (linux-*) or .zip (windows-*).
 
 Run from a tree that has been built (the executables are in bin/). The archive holds one top-level directory with the
 executables, the server and the Python files it imports, the expert profiles, draft vocabularies and bench fixtures,
@@ -18,7 +18,7 @@ import tarfile
 import zipfile
 from pathlib import Path
 
-EXECUTABLES = ("pellet", "pellet-bench", "pellet-probe", "pellet-vision")
+EXECUTABLES = ("densillion", "densillion-bench", "densillion-probe", "densillion-vision")
 TOOLS = ("tools/tokenizer.py", "tools/model_file.py", "tools/migrations/config_v1_to_v2.py")
 FILES = ("requirements.txt", "LICENSE", "THIRD_PARTY_LICENSES", "README.md")
 TREES = ("serve", "data/profiles", "data/draft-vocab", "data/bench", "manual")
@@ -67,7 +67,7 @@ def main() -> int:
     if not version or a.tag[1:].split("-")[0] != version.group(1):
         sys.exit(f"package_release: tag {a.tag} does not match the CMakeLists version {version and version.group(1)}")
     windows = a.platform.startswith("windows")
-    top = f"pellet-{a.tag}-{a.platform}"
+    top = f"densillion-{a.tag}-{a.platform}"
     a.out.mkdir(parents=True, exist_ok=True)
     path = a.out / (top + (".zip" if windows else ".tar.gz"))
     files = members(a.root.resolve(), windows)

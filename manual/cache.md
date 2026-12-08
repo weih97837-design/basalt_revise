@@ -1,6 +1,6 @@
 # The KV cache and the conversation cache
 
-Pellet keeps two kinds of state for a conversation: the **KV cache**, which holds the keys and values of every token
+Densillion keeps two kinds of state for a conversation: the **KV cache**, which holds the keys and values of every token
 the model has read, and the **conversation cache**, which keeps whole conversations after their request ends so the
 next turn does not read them again.
 
@@ -23,7 +23,7 @@ figures above are for every slot full at once.
 
 ## When VRAM runs short
 
-When the slots need more KV than the GPU has free, Pellet first moves idle conversations out of VRAM (they stay in
+When the slots need more KV than the GPU has free, Densillion first moves idle conversations out of VRAM (they stay in
 the conversation cache and come back when their next turn arrives). Only then does it take room from the GPU's expert
 cache; experts that leave it are read from RAM, which slows decoding.
 
