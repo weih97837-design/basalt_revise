@@ -101,7 +101,7 @@ int main(int argc, char** argv) {
         const std::string bench = (top / "bin" / "pellet-bench.exe").string(), built = "/build/bin/basalt";
         check(basalt::program::default_engine(bench, built) == built, "no engine beside the program: the build's");
         std::ofstream((top / "bin" / "pellet.exe").string()) << "x";
-        fs::permissions(top / "bin" / "basalt.exe", fs::perms::owner_all);
+        fs::permissions(top / "bin" / "pellet.exe", fs::perms::owner_all);
         const std::string got = basalt::program::default_engine(bench, built);
         check(got == (top / "bin" / "pellet.exe").string(), "the engine beside the program, with its suffix", got);
         check(basalt::program::default_engine("", built) == built, "a program that cannot name itself: the build's");
