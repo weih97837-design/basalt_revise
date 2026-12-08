@@ -473,6 +473,7 @@ KvPlan kv_plan(const QsaShapes& s, int64_t max_cells, int64_t ring_cells) {
     if (g_kv_quark && ring_cells <= 0) {
         p.mode = 3;
         p.slots = (basalt::kernels::kKvSealSink + basalt::kernels::kKvSealRing) / s.page_size;
+        if (basalt::kernels::kv_seal_unsealed()) p.slots = std::max(p.slots, p.pages);   // the ring holds it all
         return p;
     }
     if (g_kv_resident <= 0 || ring_cells < 0) return p;   // ring_cells < 0: always fully resident
@@ -858,7 +859,7 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
         st.host.v_pool = st.v_pool;
         st.host.quark = st.quark;
         st.host.sink_blocks = basalt::kernels::kKvSealSink / s.page_size;
-        st.host.ring_blocks = basalt::kernels::kKvSealRing / s.page_size;
+        st.host.ring_blocks = (int) p.slots - st.host.sink_blocks;
         st.host.store = elastic ? seal_store
                                 : c.take_bytes(basalt::kernels::kv_seal_store_bytes(s, st.quark, max_cells));
         st.host.store_stride = (int64_t) seal_stride;

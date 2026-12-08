@@ -19,6 +19,11 @@ inline constexpr int kKvSealSink = 128;   ///< cells never sealed: the first one
 inline constexpr int kKvSealRing = 512;   ///< cells of the dense ring
 inline constexpr int kKvSealLag = 208;    ///< a block is sealed once it ends this far behind the head (draft rollback)
 
+/// Measurements only (a test build): the dense ring holds the whole context and nothing is sealed, so a run takes
+/// QuarkKV's path with nothing lost.  Set before the states are built.
+void kv_seal_set_unsealed(bool unsealed);
+bool kv_seal_unsealed();
+
 /// Bytes of the store for `max_cells` cells of one layer.
 uint64_t kv_seal_store_bytes(const QsaShapes& s, int format, int64_t max_cells);
 /// Device scratch of a seal step over `n_seg` sequences (also the unit of the prompt path's batches).

@@ -10,6 +10,7 @@
 #include "basalt/kernels/cpu/exl3_cpu.hpp"
 #include "basalt/kernels/exl3_kernels.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
+#include "basalt/models/qwen4exp/kernels/kv_seal.hpp"
 #include "basalt/models/qwen4exp/kernels/seal.hpp"
 #include "basalt/models/qwen4exp/kernels/seal_codec.hpp"
 #include "basalt/platform/compiler.hpp"
@@ -261,6 +262,11 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
             basalt::kernels::seal_set_encoder(n, on);
             basalt::log::warn("basalt generate", "measurement mode: QuarkKV's encoder with %d scale tries, patches %s",
                               n, on ? "on" : "off");
+        }
+        const char* unsealed = cli::kv_test_build() ? std::getenv("BASALT_QUARK_UNSEALED") : nullptr;
+        if (unsealed != nullptr && std::string(unsealed) == "1") {
+            basalt::kernels::kv_seal_set_unsealed(true);   // the reference the coded formats are measured against
+            basalt::log::warn("basalt generate", "measurement mode: QuarkKV with nothing sealed, every cell in FP16");
         }
         if (bits != nullptr || signs != nullptr)
             basalt::log::warn("basalt generate", "measurement mode: QuarkKV at k%dv%d, key signs %s",
