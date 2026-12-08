@@ -1,6 +1,4 @@
-<p align="center"><img src="assets/densillion-mark.svg" alt="Densillion" width="96"></p>
-
-<h1 align="center">Densillion</h1>
+<h1 align="center"><img src="assets/densillion-logo.png" alt="Densillion" width="520"></h1>
 
 <p align="center">A local inference server for <b>Qwen4-35B-A3B</b> on Windows, built around a small, tightly packed KV cache.</p>
 

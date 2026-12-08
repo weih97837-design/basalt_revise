@@ -2,12 +2,12 @@
 @font-face { font-family: "Geist Mono"; font-weight: 100 900; font-display: swap; src: url(../fonts/geist-mono-latin-wght.woff2) format("woff2"); }
 
 :root {
-  /* Densillion: a light, quiet ground; one teal accent. The --basalt-* names are kept (the rules below use them) and now
+  /* Densillion: a light, quiet ground; one blue accent, the logo's. The --basalt-* names are kept (the rules below use them) and now
      run from the page's ground (950) to its strongest grey (300). */
   --basalt-950: #F6F8F9; --basalt-900: #FFFFFF; --basalt-800: #EDF1F3; --basalt-700: #DCE3E7; --basalt-500: #8B97A2; --basalt-300: #4B5663;
-  --ember: #0E9F8E; --ember-hot: #4CCFBE; --ember-deep: #0A7468;
+  --ember: #0A6FE0; --ember-hot: #5AA9FF; --ember-deep: #0552B5;
   --olivine: #2E9D5C; --sulfur: #B7800A; --garnet: #D0394F; --glass: #3D7FC1;
-  --heat: linear-gradient(90deg, #DCE3E7 0%, #BDE8E1 30%, #7FD6C9 50%, #22AF9F 72%, #0A7468 100%);
+  --heat: linear-gradient(90deg, #DCE3E7 0%, #CFE3FB 30%, #8DBEF9 50%, #2E8BF2 72%, #0552B5 100%);
 
   --font-sans: "Geist", "Helvetica Neue", Arial, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -20,8 +20,8 @@
   --fg: #18212B;
   --fg-2: #4B5663;
   --fg-3: #6A7582;          /* the dimmest text: 4.7:1 on the ground */
-  --accent: #0E9F8E;
-  --accent-line: rgba(14, 159, 142, .45);
+  --accent: #0A6FE0;
+  --accent-line: rgba(10, 111, 224, .45);
   --warn: var(--sulfur);
   --err: var(--garnet);
   --ok: var(--olivine);
@@ -52,6 +52,7 @@ td, th, .v, .num { font-family: var(--font-mono); font-variant-numeric: tabular-
   background: rgba(255, 255, 255, .94); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line-soft); }
 .brand { display: flex; align-items: center; gap: 11px; flex: none; }
 .brand img { width: 28px; height: 28px; display: block; }
+.brand img.logo { width: auto; height: 30px; }
 .wordmark { font: 700 22px/1 var(--font-sans); letter-spacing: -.035em; }
 .crumb { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 0 1 auto; }
 
@@ -508,7 +509,7 @@ a.tot { color: inherit; text-decoration: none; }
 .price-in { display: flex; align-items: center; height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
   transition: border-color .12s, box-shadow .12s; }
 .price-in:hover { border-color: var(--raised); }
-.price-in:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px rgba(14, 159, 142, .12); }
+.price-in:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px rgba(10, 111, 224, .12); }
 .price-in i { font: 400 13px/1 var(--font-mono); font-style: normal; color: var(--fg-3); }
 .price-in input { flex: 1; min-width: 0; height: 100%; padding: 0 0 0 6px; border: 0; outline: 0; background: none;
   font: 400 14px/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--fg); }
@@ -526,7 +527,7 @@ a.tot { color: inherit; text-decoration: none; }
 .price-ghost:hover { color: var(--fg); background: var(--basalt-800); }
 /* the landing page's .btn, as the header's Unload */
 .price-save { min-height: 34px; padding: 0 16px; border: 1px solid var(--accent-line); border-radius: 999px; font: 500 13px/1 var(--font-sans); color: var(--accent); }
-.price-save:hover { filter: brightness(1.1); background: rgba(14, 159, 142, .06); }
+.price-save:hover { filter: brightness(1.1); background: rgba(10, 111, 224, .06); }
 
 /* ---------- support: the footer heart and its dialog ---------- */
 .heart { flex: none; display: inline-flex; align-items: center; padding: 4px; margin-right: -4px; border-radius: 6px; color: var(--fg-3); transition: color .15s; }
@@ -534,7 +535,7 @@ a.tot { color: inherit; text-decoration: none; }
 .support-links { display: flex; flex-direction: column; gap: 8px; padding: 18px 24px 0; }
 .support-link { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px;
   background: var(--bg); color: var(--fg); text-decoration: none; transition: border-color .12s, background .12s; }
-.support-link:hover { border-color: var(--accent-line); background: rgba(14, 159, 142, .05); }
+.support-link:hover { border-color: var(--accent-line); background: rgba(10, 111, 224, .05); }
 .support-link b { font: 500 14px/1 var(--font-sans); }
 .support-link span { font: 400 12px/1 var(--font-sans); color: var(--fg-3); }
 .support-link svg { flex: none; color: var(--fg-3); margin-left: auto; }
