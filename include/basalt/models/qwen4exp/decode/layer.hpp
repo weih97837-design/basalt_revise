@@ -344,7 +344,7 @@ bool qsa_kv_hybrid();
 /// K8V5 (`--kv k8v5`): K in rotated Q8_0 blocks, V in rotated Q5_1 blocks - 928 B per cell.
 void qsa_set_kv_k8v5(bool enabled);
 bool qsa_kv_k8v5();
-/// Whether the K/V formats rotate a QSA layer's vectors (Q4_0 and NVFP4, K8V5, the hybrid K8V4's V half).
+/// Whether the K/V formats rotate a QSA layer's vectors (Q4_0 and NVFP4, K8V5, the hybrid K8V4's V half, C2B/C3B/C4B).
 bool qsa_kv_rotated();
 /// The state's KV format for the block-moving functions of kv_stream.hpp (kKvF16 / kKvInt8 / kKvQ4 / kKvK8V5).
 inline int qsa_kv_format(const QsaState& st) {
