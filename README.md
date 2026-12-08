@@ -12,22 +12,6 @@ Densillion runs Qwen4-35B-A3B on one NVIDIA Blackwell GPU (compute capability 12
 The experts that do not fit in VRAM stay in system RAM. The server speaks the OpenAI and Anthropic APIs and has a web
 page that shows requests, slots, hardware and logs.
 
-## What it does
-
-- **QuarkKV compressed KV cache.** Keys are stored at 3 bits a value and values at 2, about 4.5 KB a token against 6.4 KB
-  for NVFP4: about 30% less VRAM for the same context. In our tests it found eight labels hidden across a prompt of
-  500,000 tokens, and answered a set of 20 questions as v0.8.1 did.
-- **Batch decode on a compressed KV.** Up to eight requests decode together in shared batch windows. Each request gets
-  the same tokens it would get alone.
-- **Prompt reads that leave decoding running.** A new long prompt is read in chunks (2,048 tokens by default), and
-  the requests already decoding run between the chunks, so they pause for one chunk at most instead of the whole
-  prompt.
-- **A conversation cache on three tiers.** A conversation stays in VRAM while it runs, moves to RAM when the GPU needs
-  room, and goes to the SSD when the server stops. After a restart, the next turn of a 30K-token conversation is read
-  back from the SSD in well under 100 ms instead of being read again.
-- **Coming back to a conversation.** Switching back to an earlier conversation reuses its cache, even after other
-  conversations ran in between.
-
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/quarkkv-logo-dark.png">
@@ -51,6 +35,22 @@ Both columns are formats of the **KV cache**; the model weights are NVFP4 either
 
 The two accuracy rows are close enough to call the formats on a par: QuarkKV's gain is the memory. A release offers
 QuarkKV only; the NVFP4 column and the FP16 reference were measured with a test build.
+
+## What it does
+
+- **QuarkKV compressed KV cache.** Keys are stored at 3 bits a value and values at 2, about 4.5 KB a token against 6.4 KB
+  for NVFP4: about 30% less VRAM for the same context. In our tests it found eight labels hidden across a prompt of
+  500,000 tokens, and answered a set of 20 questions as v0.8.1 did.
+- **Batch decode on a compressed KV.** Up to eight requests decode together in shared batch windows. Each request gets
+  the same tokens it would get alone.
+- **Prompt reads that leave decoding running.** A new long prompt is read in chunks (2,048 tokens by default), and
+  the requests already decoding run between the chunks, so they pause for one chunk at most instead of the whole
+  prompt.
+- **A conversation cache on three tiers.** A conversation stays in VRAM while it runs, moves to RAM when the GPU needs
+  room, and goes to the SSD when the server stops. After a restart, the next turn of a 30K-token conversation is read
+  back from the SSD in well under 100 ms instead of being read again.
+- **Coming back to a conversation.** Switching back to an earlier conversation reuses its cache, even after other
+  conversations ran in between.
 
 ## Speed
 
