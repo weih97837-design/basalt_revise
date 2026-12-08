@@ -1,5 +1,6 @@
 // src/core/elastic_array.cpp - see elastic_array.hpp.
 #include "basalt/core/elastic_array.hpp"
+#include "basalt/core/capture_gate.hpp"
 
 #include "basalt/core/device.hpp"
 #include "basalt/core/on_device.hpp"
@@ -28,7 +29,7 @@ ElasticArray::~ElasticArray() {
         cudaFree(base_);
         return;
     }
-    if (cudaDeviceSynchronize() != cudaSuccess) return;
+    if (basalt::core::device_sync() != cudaSuccess) return;
     for (const Extent& e : extents_) vmm::unmap(base_ + e.off, e.bytes, e.handle);
     vmm::release_range(base_, reserved_);
 }
@@ -133,7 +134,7 @@ bool ElasticArray::ensure(uint64_t bytes, uint64_t keep_free, std::string& err, 
 void ElasticArray::trim(uint64_t bytes) {
     if (unusable_ || plain_ || !base_ || extents_.empty() || extents_.back().off < bytes) return;
     const OnDevice on_device(device_);
-    if (cudaDeviceSynchronize() != cudaSuccess) {   // a reader may still use what would go
+    if (basalt::core::device_sync() != cudaSuccess) {   // a reader may still use what would go
         unusable_ = true;
         return;
     }

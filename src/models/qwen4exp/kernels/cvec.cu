@@ -1,5 +1,6 @@
 // src/models/qwen4exp/kernels/cvec.cu - see include/basalt/models/qwen4exp/kernels/cvec.hpp.
 #include "basalt/core/device_copy.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/models/qwen4exp/kernels/cvec.hpp"
 
 #include <cuda_runtime.h>
@@ -111,7 +112,7 @@ bool cvec_upload(const std::vector<float>& dir, const std::vector<float>& s, int
     for (int d = 0; d < kDevices; ++d) {
         if (g_dev[d].dir == nullptr) continue;
         cudaSetDevice(d);
-        cudaDeviceSynchronize();
+        basalt::core::device_sync();
         cudaFree(g_dev[d].dir);
         cudaFree(g_dev[d].s);
         cudaFree(g_dev[d].on);
@@ -152,7 +153,7 @@ void cvec_set_enabled(bool on) {
     for (int d = 0; d < kDevices; ++d) {
         if (g_dev[d].on == nullptr) continue;
         cudaSetDevice(d);
-        cudaDeviceSynchronize();   // nothing in flight may still read the flag
+        basalt::core::device_sync();   // nothing in flight may still read the flag
         basalt::core::device_copy(g_dev[d].on, &v, sizeof(int), cudaMemcpyHostToDevice);
     }
     cudaSetDevice(prev);

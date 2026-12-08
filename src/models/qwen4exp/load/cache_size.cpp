@@ -1,4 +1,5 @@
 #include "basalt/core/gpu_mem_info.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/core/vmm.hpp"
 #include "basalt/program/image_loan.hpp"
 #include "models/qwen4exp/cli/kv_batch.hpp"
@@ -169,7 +170,7 @@ int cache_size(Context& context) {
         if (o.serve && o.resident_cpu_experts && expert_total_bytes > 0) {
             void* probe = nullptr;
             const size_t pb = (size_t) 1 << 30;
-            cudaDeviceSynchronize();
+            basalt::core::device_sync();
             size_t f0 = 0, f1 = 0, t0 = 0;
             basalt::core::gpu_mem_info(&f0, &t0);
             if (cudaHostAlloc(&probe, pb, cudaHostAllocMapped | cudaHostAllocPortable) == cudaSuccess) {
@@ -383,7 +384,7 @@ int cache_size(Context& context) {
             }
             if (!auto_cache || attempt - failed >= 6) break;
             cudaMemset(xcache.device_slot(0), 0, (size_t) xcache.bytes());
-            cudaDeviceSynchronize();
+            basalt::core::device_sync();
             size_t free_b = 0, total_b = 0;
             basalt::core::gpu_mem_info(&free_b, &total_b);
             const int64_t want = (int64_t) o.vram_reserve_mib << 20;

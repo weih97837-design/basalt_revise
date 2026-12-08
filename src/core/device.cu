@@ -1,5 +1,6 @@
 // src/core/device.cu - the CUDA side of the runtime core.
 #include "basalt/core/gpu_mem_info.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/core/device.hpp"
 #include "basalt/core/cuda_cc.hpp"
 #include "basalt/core/on_device.hpp"
@@ -295,9 +296,9 @@ DeviceArena::DeviceArena(uint64_t bytes, int ordinal, bool poison)
                 poison_kernel<<<(unsigned) chunk, threads>>>((float*) base_ + b * threads, n - b * threads);
                 check(cudaGetLastError(), "poison_kernel");
             }
-            check(cudaDeviceSynchronize(), "poison sync");
+            check(basalt::core::device_sync(), "poison sync");
         } catch (...) {
-            (void) cudaDeviceSynchronize();
+            (void) basalt::core::device_sync();
             cudaFree(base_);
             base_ = nullptr;
             throw;

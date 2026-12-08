@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "basalt/core/capture_gate.hpp"
 
 namespace basalt::core {
 
@@ -43,7 +44,7 @@ bool MtpDrafter::capture_cond(int T, int steps) {
         hv[j] = (unsigned long long) h[j];
     }
     cudaGraphNode_t prev = nullptr;
-    if (ok) ok = cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) == cudaSuccess;
+    if (ok) ok = basalt::core::capture_begin(cs_, cudaStreamCaptureModeThreadLocal) == cudaSuccess;
     if (ok) {
         CondTail ct{};
         for (int k = 0; k + 1 < steps; ++k) ct.h[k] = hv[k + 1];
@@ -55,7 +56,7 @@ bool MtpDrafter::capture_cond(int T, int steps) {
         if (rec && !ctail_done_)
             rec = mtp_draft_cond(hv + 1, steps - 1, probs_, row_ + 1, row_ + 3, cs_, m_prob_, 0);
         cudaGraph_t g0 = nullptr;
-        const bool ended = cudaStreamEndCapture(cs_, &g0) == cudaSuccess;
+        const bool ended = basalt::core::capture_end(cs_, &g0) == cudaSuccess;
         ok = rec && ended && g0 != nullptr && cudaGraphAddChildGraphNode(&prev, top, nullptr, 0, g0) == cudaSuccess;
         if (g0) cudaGraphDestroy(g0);
     }
@@ -69,7 +70,7 @@ bool MtpDrafter::capture_cond(int T, int steps) {
         ok = cudaGraphAddNode(&node, top, &prev, nullptr, 1, &np) == cudaSuccess;
         if (!ok) break;
         cudaGraph_t body = np.conditional.phGraph_out[0];
-        ok = cudaStreamBeginCaptureToGraph(cs_, body, nullptr, nullptr, 0, cudaStreamCaptureModeThreadLocal) ==
+        ok = basalt::core::capture_begin_to_graph(cs_, body, nullptr, nullptr, 0, cudaStreamCaptureModeThreadLocal) ==
              cudaSuccess;
         if (!ok) break;
         CondTail ct{};
@@ -82,7 +83,7 @@ bool MtpDrafter::capture_cond(int T, int steps) {
         if (rec && j + 1 < steps && !ctail_done_)
             rec = mtp_draft_cond(hv + j + 1, 1, probs_, row_ + 1, row_ + 3, cs_, m_prob_, j);
         cudaGraph_t captured = nullptr;   // the body itself, owned by the node
-        ok = cudaStreamEndCapture(cs_, &captured) == cudaSuccess && rec;
+        ok = basalt::core::capture_end(cs_, &captured) == cudaSuccess && rec;
         prev = node;
     }
     if (ok) ok = cudaGraphInstantiate(&exec, top, 0) == cudaSuccess;

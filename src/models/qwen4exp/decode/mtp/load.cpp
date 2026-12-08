@@ -1,4 +1,5 @@
 #include "basalt/core/gpu_mem_info.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/core/device_copy.hpp"
 #include "common.hpp"
 
@@ -190,7 +191,7 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
     }
     if (st_.kv_arena != nullptr) ss.kv_extra.push_back(st_.kv_arena);
     qsa_state_zero(st_, g, nullptr);
-    cudaDeviceSynchronize();
+    basalt::core::device_sync();
     vram_ += sb;
     cur_ = n_stores_;
     uint64_t draft_kv_bytes = sb;

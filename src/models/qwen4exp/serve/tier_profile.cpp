@@ -1,5 +1,6 @@
 // src/models/qwen4exp/serve/tier_profile.cpp - tier profile operations.
 #include "basalt/models/qwen4exp/shared_names.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "qfn_engine.hpp"
 
 #include <functional>
@@ -118,7 +119,7 @@ bool QfnEngine::probe_adapt(const std::string& cmd, std::string& e) {
     apply_pending(true);
     if (!xq_drain()) { e = "PROBE adapt: an adaptive swap failed"; return false; }
     if (peer.valid()) peer.apply_pending(true);
-    if (cudaDeviceSynchronize() != cudaSuccess) {
+    if (basalt::core::device_sync() != cudaSuccess) {
         e = std::string("PROBE adapt: ") + cudaGetErrorString(cudaGetLastError());
         return false;
     }

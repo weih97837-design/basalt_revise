@@ -1,5 +1,6 @@
 // src/models/qwen4exp/serve/prompt_split.cpp - request prompt_split operations.
 #include "basalt/core/gpu_mem_info.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/core/device_copy.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "qfn_read.hpp"
@@ -92,7 +93,7 @@ bool QfnRead::read_split(int64_t a0, int64_t b0, const SplitPlan& plan, bool& ra
     auto give_back_now = [&](PromptStage& st) {
         std::string ge;
         const basalt::core::OnDevice on(st.dev);
-        (void) cudaDeviceSynchronize();
+        (void) basalt::core::device_sync();
         (void) cudaGetLastError();
         (void) (st.tier->give_back(st.lent, ge) && st.tier->give_back_wait(st.lent, ge));
     };

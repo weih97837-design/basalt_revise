@@ -1,4 +1,5 @@
 #include <vector>
+#include "basalt/core/capture_gate.hpp"
 // src/models/qwen4exp/prefill/gemm.cu - see include/basalt/models/qwen4exp/prefill/gemm.hpp.
 #include "basalt/models/qwen4exp/prefill/gemm.hpp"
 #include "basalt/kernels/dequant_bf16.hpp"
@@ -363,7 +364,7 @@ bool Gemm::prepare_handle(std::string& err) {
             note(cublasGemmEx(h, CUBLAS_OP_T, CUBLAS_OP_N, (int) n, (int) wt, (int) E, &alpha, W, CUDA_R_16BF, (int) E, X,
                               CUDA_R_16BF, (int) E, &beta, Y, CUDA_R_32F, (int) n, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT),
                  "cublasGemmEx bf16 warm-up");
-    cudaDeviceSynchronize();
+    basalt::core::device_sync();
     note(cublasSetWorkspace(h, nullptr, 0), "cublasSetWorkspace");
     cudaFree(tmp);
     return true;

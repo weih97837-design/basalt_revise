@@ -1,4 +1,5 @@
 #include "basalt/models/qwen4exp/decode/native_head.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/model/adapter.hpp"
 #include "basalt/artifact/gguf_reader.hpp"
 #include "basalt/core/loader.hpp"
@@ -167,7 +168,7 @@ bool NativeHead::finish(std::string& err) {
     // a Q8_0 head in bit planes, rewritten in place: the same bytes per row, read by every kernel of this head
     if (type_ == 8 && basalt::kernels::q80p_supported(n_in_, 1)) {
         basalt::kernels::q80p_pack(weights_, n_in_, n_out_, nullptr);
-        if (cudaDeviceSynchronize() != cudaSuccess) {
+        if (basalt::core::device_sync() != cudaSuccess) {
             err = "native head: the bit planes failed";
             return false;
         }
@@ -175,7 +176,7 @@ bool NativeHead::finish(std::string& err) {
     }
     if (vproxy_ != nullptr) {   // packed once from the landed rows
         basalt::kernels::q6k_vproxy_pack(weights_, n_out_, vproxy_, nullptr);
-        if (cudaDeviceSynchronize() != cudaSuccess) {
+        if (basalt::core::device_sync() != cudaSuccess) {
             cudaFree(vproxy_);
             vproxy_ = nullptr;
         }

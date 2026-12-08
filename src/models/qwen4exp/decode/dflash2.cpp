@@ -1,5 +1,6 @@
 // src/models/qwen4exp/decode/dflash2.cpp - see the header.
 #include "basalt/models/qwen4exp/decode/dflash2.hpp"
+#include "basalt/core/capture_gate.hpp"
 
 #include "basalt/core/loader.hpp"
 #include "basalt/core/on_device.hpp"
@@ -279,7 +280,7 @@ bool Dflash2Drafter::load(const FileRange& section, const FileRange& vocab, cons
     }
     if (q8_tmp) cudaFree(q8_tmp);
     if (!err.empty()) return false;
-    if (cudaDeviceSynchronize() != cudaSuccess) { err = "dflash2: load failed on the device"; return false; }
+    if (basalt::core::device_sync() != cudaSuccess) { err = "dflash2: load failed on the device"; return false; }
     host.clear();
     host.shrink_to_fit();
     // the rings: a window and a block past it, so a block's own cells never cover a position the window still reads

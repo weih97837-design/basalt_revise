@@ -11,6 +11,7 @@
 // [320, 10240] so it holds `w_up[i][k]` with k contiguous - the reference's (hc*n_embd, hc_lr) row-major.  Both index
 // with no permutation at all.
 #include "basalt/models/qwen4exp/kernels/gr.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/kernels/bf16_gemv.hpp"
 #include "basalt/models/qwen4exp/kernels/fused_gr.hpp"
 #include "basalt/models/qwen4exp/kernels/hc_fp8_mix.hpp"
@@ -96,7 +97,7 @@ void gr_read(const float* R, const float* w_norm, const uint16_t* w_down, const 
         fa.R = R; fa.apply = false; fa.w_norm = w_norm; fa.w_down = w_down; fa.w_up = w_up; fa.w_inject = w_inject;
         fa.eps = eps; fa.lo = ws.lo; fa.rs = ws.gated; fa.inject_out = inject; fa.mixed = mixed;
         if (hc8_gr_read_multi(&fa, 1, s.n_embd, s.hc, stream)) {
-            if (stream == nullptr && cudaDeviceSynchronize() != cudaSuccess) {
+            if (stream == nullptr && basalt::core::device_sync() != cudaSuccess) {
                 basalt::log::error("basalt", "gr_read: the 8-bit read failed");
                 std::exit(1);
             }
@@ -124,7 +125,7 @@ void gr_read(const float* R, const float* w_norm, const uint16_t* w_down, const 
         std::exit(1);
     }
     if (stream == nullptr) {
-        const cudaError_t se = cudaDeviceSynchronize();
+        const cudaError_t se = basalt::core::device_sync();
         if (se != cudaSuccess) {
             basalt::log::error("basalt", "gr_read: %s", cudaGetErrorString(se));
             std::exit(1);
@@ -137,7 +138,7 @@ void gr_write(const float* R, const float* block_out, const float* inject, const
     if (s.n_embd <= 0 || s.hc <= 0) return;
     native_gr_post(R, block_out, inject, R_out, (int) s.n_embd, (int) s.hc, stream);
     if (stream == nullptr) {
-        const cudaError_t e = cudaDeviceSynchronize();
+        const cudaError_t e = basalt::core::device_sync();
         if (e != cudaSuccess) {
             basalt::log::error("basalt", "gr_write: %s", cudaGetErrorString(e));
             std::exit(1);

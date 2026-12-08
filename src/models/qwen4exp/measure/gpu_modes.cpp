@@ -3,6 +3,7 @@
 // The three replay modes and the per-stage event names; the aliases at the top of each function stand for the values
 // the surrounding function provides.
 #include "basalt/models/qwen4exp/shared_names.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "gpu_modes.hpp"
 
 #include "basalt/models/qwen4exp/decode/layer.hpp"      // Doorbell, stage_timing_*, is_qsa_layer
@@ -230,7 +231,7 @@ int run_gpu_modes(const GpuModeContext& c) {
             basalt::log::error("basalt generate", "session_replay warm: %s", err.c_str());
             return 1;
         }
-        if (cudaDeviceSynchronize() != cudaSuccess) {
+        if (basalt::core::device_sync() != cudaSuccess) {
             basalt::log::error("basalt generate", "session_replay warm faulted");
             return 1;
         }
@@ -242,7 +243,7 @@ int run_gpu_modes(const GpuModeContext& c) {
                 return 1;
             }
         }
-        if (cudaDeviceSynchronize() != cudaSuccess) {
+        if (basalt::core::device_sync() != cudaSuccess) {
             basalt::log::error("basalt generate", "session_replay faulted: %s", cudaGetErrorString(cudaGetLastError()));
             return 1;
         }

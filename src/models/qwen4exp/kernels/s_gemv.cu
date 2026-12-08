@@ -5,6 +5,7 @@
 // takes the rest of the per-type attributes as run-time arguments, because the manifest supplies them per
 // tensor and a 13-way switch inside the inner loop would be the naive-but-wrong kind of naive.
 #include "basalt/models/qwen4exp/kernels/s_gemv.hpp"
+#include "basalt/core/capture_gate.hpp"
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -370,7 +371,7 @@ void s_gemv(const uint16_t* x, const uint8_t* codes, const float* scales, const 
             basalt::log::error("basalt", "s_gemv: unsupported code_bits %d", form.code_bits);
             std::exit(1);
     }
-    const cudaError_t e = cudaDeviceSynchronize();
+    const cudaError_t e = basalt::core::device_sync();
     if (e != cudaSuccess) {
         basalt::log::error("basalt", "s_gemv: %s", cudaGetErrorString(e));
         std::exit(1);
@@ -515,7 +516,7 @@ static void s_gemv_split_impl(const uint16_t* x, const uint8_t* codes, const flo
             basalt::log::error("basalt", "s_gemv_split: unsupported code_bits %d", form.code_bits);
             std::exit(1);
     }
-    const cudaError_t e = cudaDeviceSynchronize();
+    const cudaError_t e = basalt::core::device_sync();
     if (e != cudaSuccess) {
         basalt::log::error("basalt", "s_gemv_split: %s", cudaGetErrorString(e));
         std::exit(1);
@@ -553,7 +554,7 @@ void finish(const char* who, void* stream) {
         std::exit(1);
     }
     if (stream != nullptr) return;
-    const cudaError_t s = cudaDeviceSynchronize();
+    const cudaError_t s = basalt::core::device_sync();
     if (s != cudaSuccess) {
         basalt::log::error("basalt", "%s: %s", who, cudaGetErrorString(s));
         std::exit(1);

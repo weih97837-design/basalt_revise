@@ -1,4 +1,5 @@
 #include "basalt/core/device_copy.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "common.hpp"
 #include "basalt/core/load_progress.hpp"
 #include "basalt/models/qwen4exp/decode/verify.hpp"
@@ -123,7 +124,7 @@ void DecodeEvents::record(Kind k, cudaStream_t s, size_t ahead) {
 
 std::string DecodeEvents::report() {
     if (!on) return {};
-    cudaDeviceSynchronize();
+    basalt::core::device_sync();
     std::vector<double> v[8];
     std::vector<std::pair<double, unsigned>> idle;
     std::vector<size_t> idle_w;

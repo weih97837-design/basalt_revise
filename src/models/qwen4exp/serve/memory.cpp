@@ -1,5 +1,6 @@
 // src/models/qwen4exp/serve/memory.cpp - memory operations for the persistent engine.
 #include "basalt/core/gpu_mem_info.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "qfn_engine.hpp"
 
@@ -62,15 +63,15 @@ bool QfnEngine::home_given_up(int64_t live, std::string& e) {
         const size_t bytes = (size_t) basalt::kernels::cpu::expert_layout().blob_bytes(give[k].first);
         if (cudaMemcpyAsync(dst[k], xcache.device_slot(slots[k]), bytes, cudaMemcpyDeviceToHost, 0) != cudaSuccess) {
             e = std::string("copying an expert to RAM failed: ") + cudaGetErrorString(cudaGetLastError());
-            (void) cudaDeviceSynchronize();   // queued copies stop writing before their regions are freed
+            (void) basalt::core::device_sync();   // queued copies stop writing before their regions are freed
             (void) cudaGetLastError();
             src.homes_abort();
             return false;
         }
     }
-    if (cudaDeviceSynchronize() != cudaSuccess) {
+    if (basalt::core::device_sync() != cudaSuccess) {
         e = std::string("copying the experts to RAM failed: ") + cudaGetErrorString(cudaGetLastError());
-        (void) cudaDeviceSynchronize();
+        (void) basalt::core::device_sync();
         (void) cudaGetLastError();
         src.homes_abort();
         return false;
@@ -106,7 +107,7 @@ bool QfnEngine::vram_command(const std::string& cmd, std::string& e, bool for_sl
     if (!ver.wait_commit(e)) return false;
     apply_pending(true);                     // the adaptive tier's swaps in flight land first
     if (!xq_drain()) { e = "VRAM: an adaptive swap failed"; return false; }
-    if (cudaDeviceSynchronize() != cudaSuccess) {
+    if (basalt::core::device_sync() != cudaSuccess) {
         e = std::string("VRAM: ") + cudaGetErrorString(cudaGetLastError());
         return false;
     }

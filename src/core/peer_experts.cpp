@@ -1,5 +1,6 @@
 // src/core/peer_experts.cpp - see include/basalt/core/peer_experts.hpp.
 #include "basalt/core/gpu_mem_info.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/core/load_progress.hpp"
 #include "basalt/core/peer_experts.hpp"
 #include "basalt/core/window_clock.hpp"
@@ -256,7 +257,7 @@ uint64_t PeerExperts::room() const {
 bool PeerExperts::open_slots(const std::vector<int64_t>& slot_bytes, std::string& err) {
     On on(device_);
     if (!cache_.open_sized(slot_bytes, n_layers_, n_expert_, err)) return false;
-    return ck(cudaDeviceSynchronize(), "slots", err);
+    return ck(basalt::core::device_sync(), "slots", err);
 }
 
 void PeerExperts::exchange_slot(int32_t slot, uint8_t* out, const uint8_t* in, uint64_t bytes) {
@@ -320,7 +321,7 @@ bool PeerExperts::fill(const std::vector<std::pair<int32_t, int32_t>>& pick, Loa
     if (!opened) { err = "peer experts: " + err; close(); return false; }
     // open() zeroes the arena with cudaMemset on the legacy stream, which is not ordered against the non-blocking
     // refill stream: wait for it, or the zeroing can land on top of the fills
-    if (!ck(cudaDeviceSynchronize(), "arena zeroing", err)) { close(); return false; }
+    if (!ck(basalt::core::device_sync(), "arena zeroing", err)) { close(); return false; }
     std::vector<int32_t> pick_slots(pick.size());
     for (size_t i = 0; i < pick.size(); ++i) {
         const auto& pr = pick[i];

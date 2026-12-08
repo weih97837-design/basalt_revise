@@ -3,6 +3,7 @@
 // See include/basalt/models/qwen4exp/kernels/gdn.hpp for the state layout (S, h_v, S) and for why the recurrence needs no
 // barrier at all: every line of it touches only one (j, h) column, so one thread owns a column end to end.
 #include "basalt/models/qwen4exp/kernels/gdn.hpp"
+#include "basalt/core/capture_gate.hpp"
 
 #include <cuda_runtime.h>
 
@@ -164,7 +165,7 @@ void gdn_step(float* state, const float* q, const float* k, const float* v, cons
     gdn_step_kernel<<<grid, JTHREADS, 0, (cudaStream_t) stream>>>(state, q, k, v, gate, beta, o, (int) s.S,
                                                                   (int) s.h_k, (int) s.h_v);
     if (stream == nullptr) {
-        const cudaError_t e = cudaDeviceSynchronize();
+        const cudaError_t e = basalt::core::device_sync();
         if (e != cudaSuccess) {
             basalt::log::error("basalt", "gdn_step: %s", cudaGetErrorString(e));
             std::exit(1);
@@ -179,7 +180,7 @@ void gdn_conv_step(float* conv_state, const float* x, const float* kW, float* ou
     gdn_conv_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>(conv_state, x, kW, out, (int) channels,
                                                                (int) d_conv);
     if (stream == nullptr) {
-        const cudaError_t e = cudaDeviceSynchronize();
+        const cudaError_t e = basalt::core::device_sync();
         if (e != cudaSuccess) {
             basalt::log::error("basalt", "gdn_conv_step: %s", cudaGetErrorString(e));
             std::exit(1);
@@ -195,7 +196,7 @@ void gdn_l2_norm(float* x, int64_t rows, int64_t cols, float eps, void* stream) 
     }
     gdn_l2_kernel<<<(unsigned) rows, 32, 0, (cudaStream_t) stream>>>(x, (int) cols, eps);
     if (stream == nullptr) {
-        const cudaError_t e = cudaDeviceSynchronize();
+        const cudaError_t e = basalt::core::device_sync();
         if (e != cudaSuccess) {
             basalt::log::error("basalt", "gdn_l2_norm: %s", cudaGetErrorString(e));
             std::exit(1);
@@ -208,7 +209,7 @@ void gdn_out_norm(const float* o, const float* z, const float* ssm_norm, float* 
     if (h_v <= 0 || S <= 0) return;
     gdn_out_norm_kernel<<<(unsigned) h_v, 32, 0, (cudaStream_t) stream>>>(o, z, ssm_norm, y, (int) S, eps);
     if (stream == nullptr) {
-        const cudaError_t e = cudaDeviceSynchronize();
+        const cudaError_t e = basalt::core::device_sync();
         if (e != cudaSuccess) {
             basalt::log::error("basalt", "gdn_out_norm: %s", cudaGetErrorString(e));
             std::exit(1);

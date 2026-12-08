@@ -1,5 +1,6 @@
 // src/models/qwen4exp/serve/qfn_commands.cpp - the protocol commands that reach Flash-Next's tiers.
 #include "basalt/core/gpu_mem_info.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/program/qwen_forms.hpp"
 #include "models/qwen4exp/adapter.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
@@ -141,7 +142,7 @@ QfnEngine::~QfnEngine() {
     {
         const basalt::core::OnDevice on0(0);
         if (adapt_stream != nullptr) (void) cudaStreamSynchronize(adapt_stream);
-        (void) cudaDeviceSynchronize();
+        (void) basalt::core::device_sync();
         if (adapt_ev != nullptr) { cudaEventDestroy(adapt_ev); adapt_ev = nullptr; }
         if (p2p_ev != nullptr) { cudaEventDestroy(p2p_ev); p2p_ev = nullptr; }
         if (adapt_stream != nullptr) { cudaStreamDestroy(adapt_stream); adapt_stream = nullptr; }
@@ -150,12 +151,12 @@ QfnEngine::~QfnEngine() {
     }
     for (auto& st : stages) {
         const basalt::core::OnDevice on(st->dev);
-        (void) cudaDeviceSynchronize();
+        (void) basalt::core::device_sync();
     }
     for (PfPart& p : pf_parts) {   // a read beside the decoding slots that ended with its own memory still held
         if (p.own == nullptr) continue;
         const basalt::core::OnDevice on(p.dev);
-        (void) cudaDeviceSynchronize();
+        (void) basalt::core::device_sync();
         cudaFree(p.own);
         p.own = nullptr;
         p.own_bytes = 0;

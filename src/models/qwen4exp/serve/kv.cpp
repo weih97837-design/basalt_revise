@@ -1,5 +1,6 @@
 // src/models/qwen4exp/serve/kv.cpp - kv operations.
 #include "basalt/core/gpu_mem_info.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "qfn_engine.hpp"
 
@@ -119,7 +120,7 @@ bool QfnEngine::kv_drain(std::string& e) {
     if (!xq_drain()) { e = "elastic KV: an adaptive swap failed"; return false; }
     for (const PfPart& p : pf_parts)
         if (!p.lent.empty()) { e = "elastic KV: a prompt's loan is still out"; return false; }
-    if (cudaDeviceSynchronize() != cudaSuccess) {
+    if (basalt::core::device_sync() != cudaSuccess) {
         e = std::string("elastic KV: ") + cudaGetErrorString(cudaGetLastError());
         return false;
     }

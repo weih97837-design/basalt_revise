@@ -15,6 +15,7 @@
 // `basalt::kernels::quantize_q8_0`.  A quad of four elements lies inside one 32-element block, so the block
 // scale is constant across it and is loaded once.
 #include "basalt/models/qwen4exp/kernels/s2_gemv_q8.hpp"
+#include "basalt/core/capture_gate.hpp"
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -89,7 +90,7 @@ void s2_gemv_q8(const uint8_t* act, const uint8_t* codes, const float* scales, f
         basalt::log::error("basalt", "s2_gemv_q8 launch: %s", cudaGetErrorString(e));
         std::exit(1);
     }
-    if (stream == nullptr) cudaDeviceSynchronize();
+    if (stream == nullptr) basalt::core::device_sync();
 }
 
 }  // namespace basalt::kernels

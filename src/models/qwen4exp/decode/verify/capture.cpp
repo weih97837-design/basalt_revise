@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/core/diag.hpp"
 #include "basalt/core/load_progress.hpp"
 #include "basalt/models/qwen4exp/decode/verify.hpp"
@@ -55,7 +56,7 @@ bool Verifier::capture(int T, std::string& err) {
         stale_t = false;
         return capture(T, err);
     };
-    if (cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
+    if (basalt::core::capture_begin(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
         err = "verify: begin capture failed";
         return false;
     }
@@ -66,7 +67,7 @@ bool Verifier::capture(int T, std::string& err) {
     pdl_rec_ = false;
     const long pdl_n = basalt::kernels::pdl_count();
     cudaGraph_t graph = nullptr;
-    const cudaError_t ce = cudaStreamEndCapture(cs_, &graph);
+    const cudaError_t ce = basalt::core::capture_end(cs_, &graph);
     if (!ok) {
         if (graph) cudaGraphDestroy(graph);
         if (pdl_try) return retry_plain(rerr);

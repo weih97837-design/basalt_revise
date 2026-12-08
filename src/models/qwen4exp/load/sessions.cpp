@@ -1,4 +1,5 @@
 #include "basalt/core/gpu_mem_info.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/core/device_copy.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "basalt/core/elastic_kv.hpp"
@@ -242,7 +243,7 @@ int sessions(Context& context) {
         // generate mode starts from an empty sequence, and nothing else zeroes this state before the prompt path or
         // the verifier reads it (--serve zeroes it per request when nothing is reused)
         basalt::core::session_zero(ss, g, nullptr, main_cs);
-        if (cudaDeviceSynchronize() != cudaSuccess) {
+        if (basalt::core::device_sync() != cudaSuccess) {
             basalt::log::error("basalt generate", "zeroing the session state failed");
             return 1;
         }
@@ -367,7 +368,7 @@ int sessions(Context& context) {
                 basalt::log::info("basalt generate", "slots: slot %d on CUDA%d holds %lld tokens (%.2f GiB)", b, dev,
                              (long long) slot_cap[(size_t) b], (double) bytes / 1073741824.0);
             }
-            cudaDeviceSynchronize();
+            basalt::core::device_sync();
             size_t fb = 0, tb = 0;
             basalt::core::gpu_mem_info(&fb, &tb);
             basalt::log::info("basalt generate", "slots: %d slot sessions on CUDA%d (%.2f GiB in all); %.2f GiB free",

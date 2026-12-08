@@ -4,6 +4,7 @@
 // attn_chain_kernel.cuh's phase code) without their host sides.  Built WITHOUT fast math, like them.
 #define FZ_DEV_ONLY
 #include "hc_fused.cu"
+#include "basalt/core/capture_gate.hpp"
 #define smem smem_dtc
 #include "dense_tc.cu"
 #undef smem
@@ -671,7 +672,7 @@ void MID_FN(mid_chain_init)() {
         MID_TRIPLES
 #undef X
     }
-    cudaDeviceSynchronize();
+    basalt::core::device_sync();
     d.ok = ok && cudaGetLastError() == cudaSuccess;
     if (!d.ok) {
         basalt::log::error("basalt", "mid_chain: FATAL: kernel initialisation failed on a covered device (%s)", cudaGetErrorString(cudaGetLastError()));

@@ -1,5 +1,6 @@
 // src/models/qwen4exp/decode/kv_arena.cpp - the elastic KV pools.  Read the header first.
 #include "basalt/core/device_copy.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/models/qwen4exp/decode/kv_arena.hpp"
 #include "basalt/core/vmm.hpp"
 
@@ -54,7 +55,9 @@ void KvArena::set_contents(size_t i, std::vector<uint8_t> bytes) {
 }
 
 void KvArena::close() {
-    if (!arrays_.empty()) cudaDeviceSynchronize();
+    // the device-wide synchronize below must not meet another thread's graph capture
+    const DeviceGate gate;
+    if (!arrays_.empty()) basalt::core::device_sync();
     for (Array& a : arrays_) {
         if (flat_) {
             cudaFree(a.base);
@@ -102,6 +105,8 @@ uint64_t KvArena::grow_bytes(int64_t cells) const {
 }
 
 bool KvArena::map(int64_t cells, std::string& err) {
+    // the zeroing below is on the legacy stream: no other thread may be capturing a graph meanwhile
+    const DeviceGate gate;
     bool any = false;
     for (Array& a : arrays_) {
         const uint64_t want = need(a, cells);
@@ -134,7 +139,7 @@ bool KvArena::map(int64_t cells, std::string& err) {
     }
     recount();
     // the zeroing is ordered before work on any stream that follows
-    if (any && cudaDeviceSynchronize() != cudaSuccess) {
+    if (any && basalt::core::device_sync() != cudaSuccess) {
         err = std::string("zeroing new KV pages failed: ") + cudaGetErrorString(cudaGetLastError());
         return false;
     }
@@ -142,12 +147,14 @@ bool KvArena::map(int64_t cells, std::string& err) {
 }
 
 bool KvArena::unmap(int64_t cells, std::string& err) {
+    // the device-wide synchronize below must not meet another thread's graph capture
+    const DeviceGate gate;
     bool synced = false;
     for (Array& a : arrays_) {
         const uint64_t want = need(a, cells);
         while (!a.extents.empty() && a.extents.back().off >= want) {
             if (!synced) {
-                if (cudaDeviceSynchronize() != cudaSuccess) {
+                if (basalt::core::device_sync() != cudaSuccess) {
                     err = std::string("the device failed before the KV pools shrank: ") +
                           cudaGetErrorString(cudaGetLastError());
                     return false;

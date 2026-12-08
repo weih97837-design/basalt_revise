@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/core/load_progress.hpp"
 #include "basalt/core/gpu_mem_info.hpp"
 #include "basalt/models/qwen4exp/decode/verify.hpp"
@@ -20,7 +21,7 @@ bool Verifier::capture_batch(int R, std::string& err) {
     cudaGraphExec_t& ex = exec_bm_[key];
     if (ex != nullptr) return true;
     size_t free_before = 0, total_b = 0;
-    cudaDeviceSynchronize();
+    basalt::core::device_sync();
     basalt::core::gpu_mem_info(&free_before, &total_b);
     const bool pdl_try = basalt::kernels::pdl_requested() && !pdl_off_;
     // a window that does not capture or instantiate with programmatic dependent launch is captured again without it
@@ -32,7 +33,7 @@ bool Verifier::capture_batch(int R, std::string& err) {
         ex = nullptr;
         return capture_batch(R, err);
     };
-    if (cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
+    if (basalt::core::capture_begin(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
         err = "verify: begin batch capture failed";
         return false;
     }
@@ -43,7 +44,7 @@ bool Verifier::capture_batch(int R, std::string& err) {
     batch_rec_ = false;
     pdl_rec_ = false;
     cudaGraph_t graph = nullptr;
-    const cudaError_t ce = cudaStreamEndCapture(cs_, &graph);
+    const cudaError_t ce = basalt::core::capture_end(cs_, &graph);
     if (!ok || ce != cudaSuccess) {
         if (graph) cudaGraphDestroy(graph);
         if (pdl_try) return retry_plain(!ok ? rerr : cudaGetErrorString(ce));
@@ -84,7 +85,7 @@ bool Verifier::capture_commit_batch(int R, std::string& err) {
     const uint64_t gdn_floats = (uint64_t) g.ssm_state_size * g.ssm_v_heads * g.ssm_state_size +
                                 (uint64_t) g.ssm_conv_channels * (g.ssm_d_conv - 1);
     const int64_t HS = (int64_t) NG_HIST * ple_hc_dim();
-    if (cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
+    if (basalt::core::capture_begin(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
         err = "verify: begin batch commit capture failed";
         return false;
     }
@@ -130,7 +131,7 @@ bool Verifier::capture_commit_batch(int R, std::string& err) {
         ok = false;
     }
     cudaGraph_t graph = nullptr;
-    const cudaError_t ce = cudaStreamEndCapture(cs_, &graph);
+    const cudaError_t ce = basalt::core::capture_end(cs_, &graph);
     if (!ok) {
         if (graph) cudaGraphDestroy(graph);
         return false;
@@ -156,7 +157,7 @@ bool Verifier::evict_batch_graph(int keep) {
         if (used < at) { at = used; victim = r; }
     }
     if (victim < 0) return false;
-    (void) cudaDeviceSynchronize();
+    (void) basalt::core::device_sync();
     auto x = exec_bm_.find(bkey(victim));
     if (x != exec_bm_.end()) { if (x->second != nullptr) cudaGraphExecDestroy(x->second); exec_bm_.erase(x); }
     auto c = commit_bm_.find(victim);

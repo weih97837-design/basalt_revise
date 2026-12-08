@@ -1,4 +1,5 @@
 #include "basalt/core/gpu_mem_info.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/core/device_copy.hpp"
 #include "common.hpp"
 #include "basalt/models/qwen4exp/kernels/q80_vhead.hpp"
@@ -125,7 +126,7 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
         if (head->planes()) basalt::kernels::q80p_unpack(hw, (int) g_->n_embd, n_vocab_, nullptr);
         basalt::kernels::q80_to_q40(hw, q4_, (int64_t) nb, nullptr);
         if (head->planes()) basalt::kernels::q80p_pack(hw, (int) g_->n_embd, n_vocab_, nullptr);
-        cudaDeviceSynchronize();
+        basalt::core::device_sync();
         vram_ += nb * 18;
         basalt::log::info("basalt mtp", "draft head: Q4_0 over the whole vocabulary (%.1f MiB)", (double) (nb * 18) / 1048576.0);
     }
@@ -139,7 +140,7 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
         }
         cudaMemset(screen_scr_, 0, xb);
         basalt::kernels::q80_screen_pack(head->weights(), (int) g_->n_embd, n_vocab_, screen_, nullptr, head->planes());
-        cudaDeviceSynchronize();
+        basalt::core::device_sync();
         vram_ += sb + xb;
         basalt::log::info("basalt mtp", "draft head: the whole vocabulary through its 2-bit screen (%.1f MiB)",
                           (double) sb / 1048576.0);
@@ -196,7 +197,7 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
                 basalt::kernels::gather_rows((const uint8_t*) head->weights(), row_bytes, dvocab_, n_dvocab_, dhead_,
                                              nullptr);
                 if (head->planes()) basalt::kernels::q80p_unpack(dhead_, (int) g_->n_embd, n_dvocab_, nullptr);   // Q8_0 rows
-                cudaDeviceSynchronize();
+                basalt::core::device_sync();
                 basalt::core::device_copy(dvocab_, map.data(), map.size() * 4, cudaMemcpyHostToDevice);
                 vram_ += (uint64_t) (n_dvocab_ * row_bytes) + map.size() * 4 + (uint64_t) n_xcap_ * 4;
                 basalt::log::info("basalt mtp", "draft head over %lld tokens (%.1f MiB)", (long long) n_dvocab_,
@@ -208,7 +209,7 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
                         return false;
                     }
                     basalt::kernels::q80_to_q40(dhead_, q4_, (int64_t) nb, nullptr);
-                    cudaDeviceSynchronize();
+                    basalt::core::device_sync();
                     vram_ += nb * 18;
                     basalt::log::info("basalt mtp", "draft head: its rows scored in Q4_0 (%.1f MiB)", (double) (nb * 18) / 1048576.0);
                 }
@@ -226,7 +227,7 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
                     else if (mapped)
                         basalt::kernels::q6k_proxy_pack(head->weights(), 0, n_tier1_, proxy_, n_tier1_, nullptr, dvocab_);
                     else basalt::kernels::q6k_proxy_pack(dhead_, 0, n_tier1_, proxy_, n_tier1_, nullptr);
-                    cudaDeviceSynchronize();
+                    basalt::core::device_sync();
                     vram_ += pb + sb;
                 } else {
                     cudaGetLastError();
@@ -260,7 +261,7 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
         const size_t b = basalt::kernels::q5k_head_top1_scratch_bytes();
         if (cudaMalloc(&top_scratch_, b) != cudaSuccess) { err = "mtp: the draft head's argmax scratch does not fit"; return false; }
         cudaMemset(top_scratch_, 0, b);
-        cudaDeviceSynchronize();
+        basalt::core::device_sync();
         vram_ += b;
     }
     return true;

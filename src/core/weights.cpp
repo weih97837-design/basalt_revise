@@ -1,5 +1,6 @@
 // src/core/weights.cpp - the dense-weight loader.  See the header for the engine-vs-pack distinction.
 #include "basalt/core/weights.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/core/loader.hpp"
 #include "basalt/core/load_progress.hpp"
 
@@ -465,7 +466,7 @@ bool WeightTable::load(const PackFiles& pack, void* arena_base, uint64_t arena_b
     if (!loader.run(plan, err)) return false;
 
     report_.read_ms = now_ms() - t_read0;
-    if (cudaDeviceSynchronize() != cudaSuccess) { err = "cudaDeviceSynchronize after the load failed"; return false; }
+    if (basalt::core::device_sync() != cudaSuccess) { err = "cudaDeviceSynchronize after the load failed"; return false; }
     return true;
 }
 

@@ -1,5 +1,6 @@
 // src/core/loader.cpp - see loader.hpp.
 #include "basalt/core/loader.hpp"
+#include "basalt/core/capture_gate.hpp"
 
 #include "basalt/core/load_progress.hpp"
 #include "basalt/kernels/f16_bits.hpp"
@@ -549,7 +550,7 @@ bool Loader::run(const LoadPlan& plan, std::string& err) {
         if (cudaGetDevice(&prev_device) != cudaSuccess) prev_device = 0;
         // fills made on the legacy stream (zeroed arenas) are ordered before the copies below
         for (int d : devices)
-            if (cudaSetDevice(d) != cudaSuccess || cudaDeviceSynchronize() != cudaSuccess) {
+            if (cudaSetDevice(d) != cudaSuccess || basalt::core::device_sync() != cudaSuccess) {
                 err = "cannot select device " + std::to_string(d) + " for the load";
                 (void) cudaSetDevice(prev_device);
                 return false;

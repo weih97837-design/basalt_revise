@@ -1,4 +1,5 @@
 #include "basalt/core/device_copy.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/models/qwen4exp/decode/conversation_snapshot.hpp"
 #include "conversation_checked.hpp"
 
@@ -24,7 +25,7 @@ bool fail(std::string& error, const char* message) {
 }
 
 bool sync(std::string& error) {
-    const auto status = cudaDeviceSynchronize();
+    const auto status = basalt::core::device_sync();
     if (status == cudaSuccess) return true;
     error = std::string("conversation snapshot synchronize: ") + cudaGetErrorString(status);
     return false;

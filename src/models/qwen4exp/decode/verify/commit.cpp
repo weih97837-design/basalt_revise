@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "expert_plan.hpp"
 #include "basalt/models/qwen4exp/decode/verify.hpp"
 #include "basalt/core/diag.hpp"
@@ -106,7 +107,7 @@ bool Verifier::capture_commit(std::string& err) {
     const int64_t ID = g.idx_key_dim, MT = max_t_;
     const int64_t TS = (s.idx_block - 1) * ID;
     const int64_t HS = (int64_t) NG_HIST * ple_hc_dim();
-    if (cudaStreamBeginCapture(cm_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
+    if (basalt::core::capture_begin(cm_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
         err = "verify: begin commit capture failed";
         return false;
     }
@@ -147,7 +148,7 @@ bool Verifier::capture_commit(std::string& err) {
         ok = false;
     }
     cudaGraph_t graph = nullptr;
-    const cudaError_t ce = cudaStreamEndCapture(cm_, &graph);
+    const cudaError_t ce = basalt::core::capture_end(cm_, &graph);
     if (!ok) {
         if (graph) cudaGraphDestroy(graph);
         return false;

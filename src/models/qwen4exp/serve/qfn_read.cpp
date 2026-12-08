@@ -1,6 +1,7 @@
 // src/models/qwen4exp/serve/qfn_read.cpp - how Flash-Next lends the prompt path its buffers: slots of the expert cache, or
 // memory of its own, and gives them back.
 #include "basalt/core/gpu_mem_info.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "qfn_read.hpp"
 
@@ -56,7 +57,7 @@ bool QfnRead::refill_one(PfPart& p, std::string& e) {
 void QfnRead::free_own(PfPart& p) {
     if (p.own == nullptr) return;
     const basalt::core::OnDevice on(p.dev);
-    (void) cudaDeviceSynchronize();
+    (void) basalt::core::device_sync();
     (void) cudaFree(p.own);
     p.own = nullptr;
     p.own_bytes = 0;

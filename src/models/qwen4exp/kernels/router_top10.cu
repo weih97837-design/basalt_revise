@@ -39,6 +39,7 @@
 //     produces - computed in ONE parallel pass over the experts instead of k serial ones.  It is O(n^2)
 //     comparisons and that is the right trade here: n = 512 and every comparison is independent.
 #include "basalt/models/qwen4exp/kernels/router_top10.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "smem_opt_in.cuh"
 
 #include <cuda_runtime.h>
@@ -227,7 +228,7 @@ void router_top10(const float* logits, int n_tokens, int n_expert, int k, int* i
         std::exit(1);
     }
     if (stream == nullptr) {
-        const cudaError_t s = cudaDeviceSynchronize();
+        const cudaError_t s = basalt::core::device_sync();
         if (s != cudaSuccess) {
             basalt::log::error("basalt", "router_top10: %s", cudaGetErrorString(s));
             std::exit(1);

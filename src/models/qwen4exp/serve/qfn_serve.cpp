@@ -1,6 +1,7 @@
 // src/models/qwen4exp/serve/qfn_serve.cpp - Flash-Next's engine handed to the shared server: the slots' sessions, the model they
 // belong to, and the checks that run in place of serving.
 #include "basalt/core/gpu_mem_info.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/model/batch_check.hpp"
 #include "basalt/models/qwen4exp/kernels/dec_moe.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
@@ -99,7 +100,7 @@ void QfnEngine::warm_batch_graphs() {
     if (solo() || turns || !ver.zero_doorbell() || ver.max_t() < 2 || o.window_graph_bytes <= 0) return;
     const auto t0 = Clock::now();
     size_t f0 = 0, f1 = 0, total_b = 0;
-    cudaDeviceSynchronize();
+    basalt::core::device_sync();
     basalt::core::gpu_mem_info(&f0, &total_b);
     // the graphs take at most the VRAM the start set aside for them (Options::window_graph_bytes), and leave the reserve
     // and the pool's graph headroom free
@@ -166,7 +167,7 @@ void QfnEngine::warm_prompt_path(QfnSession& s) {
     const bool a = pass(n1);
     const bool b = pass(n2);
     drive.d.usage = usage;
-    cudaDeviceSynchronize();
+    basalt::core::device_sync();
     (void) cudaGetLastError();
     basalt::log::info("basalt serve", "prompt path warmed by two internal prompts of %lld and %lld tokens (%s) in %.1f s",
                       (long long) read_n[0], (long long) read_n[1], a && b ? "both read" : "one or both skipped",

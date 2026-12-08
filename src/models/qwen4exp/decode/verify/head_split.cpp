@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "expert_plan.hpp"
 #include "basalt/models/qwen4exp/decode/verify.hpp"
 #include "basalt/models/qwen4exp/decode/native_head.hpp"
@@ -89,7 +90,7 @@ void Verifier::hs_init() {
                  cudaMalloc(&hs_scr_, basalt::kernels::q80p_vhead_scratch_bytes()) == cudaSuccess &&
                  cudaMemset(hs_scr_, 0, basalt::kernels::q80p_vhead_scratch_bytes()) == cudaSuccess;
             ok = ok && cudaMemcpyPeer(hs_w_, dm_->pdev, (const uint8_t*) head_->weights() + (size_t) rows * rb, device_,
-                                      (size_t) r1 * rb) == cudaSuccess && cudaDeviceSynchronize() == cudaSuccess;
+                                      (size_t) r1 * rb) == cudaSuccess && basalt::core::device_sync() == cudaSuccess;
             if (ok) basalt::kernels::q80p_vhead_prepare();   // launched behind the peer's persistent window later
         }
         {

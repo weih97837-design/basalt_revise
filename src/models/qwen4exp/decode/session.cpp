@@ -1,5 +1,6 @@
 // src/models/qwen4exp/decode/session.cpp - one token through all 48 layers.  See the header for why the graphs are per-layer.
 #include "basalt/models/qwen4exp/decode/session.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/models/qwen4exp/kernels/mrope.hpp"
 #include "basalt/core/progress.hpp"
 #include "basalt/models/qwen4exp/decode/kv_arena.hpp"
@@ -455,7 +456,7 @@ bool session_capture(const WeightTable& tables, const ModelGeometry& g, SessionS
                 err = std::string("session_capture: stream create failed");
                 return false;
             }
-            if (cudaStreamBeginCapture(cs, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
+            if (basalt::core::capture_begin(cs, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
                 cudaStreamDestroy(cs);
                 err = "session_capture: begin failed at layer " + std::to_string(l);
                 return false;
@@ -470,14 +471,14 @@ bool session_capture(const WeightTable& tables, const ModelGeometry& g, SessionS
                                                   half, stage_prefix);
             if (!ok) {
                 cudaGraph_t bad = nullptr;
-                cudaStreamEndCapture(cs, &bad);
+                basalt::core::capture_end(cs, &bad);
                 if (bad != nullptr) cudaGraphDestroy(bad);
                 cudaStreamDestroy(cs);
                 err = "session_capture: " + std::string(what) + " layer " + std::to_string(l) + ": " + err;
                 return false;
             }
             cudaGraph_t graph = nullptr;
-            const cudaError_t ce = cudaStreamEndCapture(cs, &graph);
+            const cudaError_t ce = basalt::core::capture_end(cs, &graph);
             cudaStreamDestroy(cs);
             if (ce != cudaSuccess) {
                 if (graph != nullptr) cudaGraphDestroy(graph);
@@ -1062,7 +1063,7 @@ bool session_capture_token(const WeightTable& tables, const ModelGeometry& g, Se
     }
     cudaStream_t cs = nullptr;
     if (cudaStreamCreate(&cs) != cudaSuccess) { err = "session_capture_token: stream create failed"; return false; }
-    if (cudaStreamBeginCapture(cs, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
+    if (basalt::core::capture_begin(cs, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
         cudaStreamDestroy(cs);
         err = "session_capture_token: begin capture failed";
         return false;
@@ -1096,7 +1097,7 @@ bool session_capture_token(const WeightTable& tables, const ModelGeometry& g, Se
         if (qsa) ++qsa_index;
     }
     cudaGraph_t graph = nullptr;
-    const cudaError_t ce = cudaStreamEndCapture(cs, &graph);
+    const cudaError_t ce = basalt::core::capture_end(cs, &graph);
     cudaStreamDestroy(cs);
     if (!ok) { if (graph) cudaGraphDestroy(graph); return false; }
     if (ce != cudaSuccess) {

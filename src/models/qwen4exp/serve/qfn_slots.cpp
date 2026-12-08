@@ -1,6 +1,7 @@
 // src/models/qwen4exp/serve/qfn_slots.cpp - what a slot's session asks of the engine: its state, cells, running state, prompt
 // reads and the facts the shared server reports.
 #include "basalt/core/device_copy.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/core/gpu_mem_info.hpp"
 #include "basalt/models/qwen4exp/decode/conversation_snapshot.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
@@ -198,7 +199,7 @@ size_t QfnEngine::running_bytes(int b) {
 bool QfnEngine::cards_idle(const char* what, std::string& e) {
     for (size_t k = 0; k <= stages.size(); ++k) {
         const basalt::core::OnDevice on(k == 0 ? 0 : stages[k - 1]->dev);
-        if (cudaDeviceSynchronize() != cudaSuccess) {
+        if (basalt::core::device_sync() != cudaSuccess) {
             e = std::string(what) + ": " + cudaGetErrorString(cudaGetLastError());
             return false;
         }
@@ -325,7 +326,7 @@ bool QfnEngine::slot_restore_cells(int b, const std::vector<basalt::core::Conver
     }
     if (draft_cells()) {   // the draft layer's cells come in through the main sequence, then into the slot's store
         if (!mtp.use_main(e) || !basalt::core::conversation_kv_restore(kv.back(), mtp.kv_state(), g, positions, false, e) ||
-            cudaDeviceSynchronize() != cudaSuccess || (batch_spec && !mtp.copy_store(mtp.main_store(), b, positions, e)))
+            basalt::core::device_sync() != cudaSuccess || (batch_spec && !mtp.copy_store(mtp.main_store(), b, positions, e)))
             return false;
     }
     return cards_idle("restoring cells", e);

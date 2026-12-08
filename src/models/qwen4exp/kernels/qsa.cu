@@ -41,6 +41,7 @@
 //    BIT-EXACT assertion plus a full-precision probe of the intermediate found it.  That is the strongest
 //    argument in this file for keeping both.
 #include "basalt/core/device_copy.hpp"
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa.hpp"
 
 #include "basalt/kernels/f16_bits.hpp"
@@ -79,7 +80,7 @@ void check_launch(const char* what) {
 /// faulted becomes visible only at the NEXT call's `cudaGetLastError()`, which then names the wrong kernel -
 /// exactly the mis-attribution that makes a `kv_append` failure look like a later one.
 void check_sync(const char* what) {
-    const cudaError_t e = cudaDeviceSynchronize();
+    const cudaError_t e = basalt::core::device_sync();
     if (e != cudaSuccess) {
         basalt::log::error("basalt", "qsa: %s (synchronise): %s", what, cudaGetErrorString(e));
         std::exit(1);
