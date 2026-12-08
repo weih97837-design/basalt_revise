@@ -6,6 +6,9 @@
 #include "basalt/kernels/native_mmvq.hpp"
 #include <cuda_runtime.h>
 #include "basalt/models/qwen4exp/decode/dflash2.hpp"
+#include "basalt/models/qwen4exp/decode/layer.hpp"
+#include "basalt/models/qwen4exp/kernels/qsa.hpp"
+#include "basalt/models/qwen4exp/kernels/seal_codec.hpp"
 
 namespace basalt::models::qwen4exp::generate {
 
@@ -110,6 +113,29 @@ int weights(Context& context) {
     // every tensor's shape and engine form against what the kernels read (skipped rows keep their metadata)
     if (!basalt::core::check_all(wt, g, err)) {
         return fatal_start_error(o.model + ": " + err);
+    }
+    // C2B/C3B/C4B and K3V2: a sign flip of the keys before their Hadamard rotation (seal::key_signs).  Applied to the Q
+    // and K norms' weights, it reaches every path that makes a q or a k, before the first graph is captured.
+    if (basalt::core::qsa_kv_seal() != 0) {
+        int8_t sign[basalt::kernels::seal::D];
+        basalt::kernels::seal::key_signs(sign, (int) basalt::kernels::qsa_real_shapes().n_rot);
+        std::vector<float> w((size_t) basalt::kernels::seal::D);
+        const size_t bytes = w.size() * sizeof(float);
+        size_t flipped = 0;
+        for (const auto& kv : wt.all()) {
+            if (!kv.first.ends_with(".attn_q_norm.weight") && !kv.first.ends_with(".attn_k_norm.weight")) continue;
+            if (kv.second.data == nullptr) continue;
+            if (g.head_dim != basalt::kernels::seal::D ||
+                basalt::core::device_copy(w.data(), kv.second.data, bytes, cudaMemcpyDeviceToHost) != cudaSuccess)
+                return fatal_start_error(o.model + ": cannot read " + kv.first);
+            for (int d = 0; d < basalt::kernels::seal::D; ++d)
+                if (sign[d] < 0) w[(size_t) d] = -w[(size_t) d];
+            if (basalt::core::device_copy(const_cast<void*>(static_cast<const void*>(kv.second.data)), w.data(), bytes,
+                                          cudaMemcpyHostToDevice) != cudaSuccess)
+                return fatal_start_error(o.model + ": cannot write " + kv.first);
+            ++flipped;
+        }
+        if (flipped == 0) return fatal_start_error(o.model + ": no Q and K norms for the sealed K/V's key signs");
     }
     basalt::log::info("basalt generate", "%llu MiB of weights from %s laid out in %.1f s (%zu tensors "
                          "skipped: served from the source tensors)",

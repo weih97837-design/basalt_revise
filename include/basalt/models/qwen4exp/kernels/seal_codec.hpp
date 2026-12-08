@@ -166,6 +166,31 @@ inline void make_signs(int8_t s[D]) {
     }
 }
 
+// The engine's key signs: balanced, and equal within each rotary pair (d, d + n_rot / 2), so that they commute with
+// RoPE and can be applied once, to the weights of the Q and K norms (load/weights.cpp).  A key is then H diag(s) k,
+// as SealKV rotates it, and q . k is the same bits.  Fisher-Yates over SplitMix64: seed 1 the pairs, 2 the rest.
+inline void key_signs(int8_t s[D], int n_rot) {
+    auto shuffled = [](int8_t* v, int n, uint64_t st) {
+        for (int i = 0; i < n; ++i) v[i] = i < n / 2 ? 1 : -1;
+        for (int i = n - 1; i >= 1; --i) {
+            st += 0x9E3779B97F4A7C15ull;
+            uint64_t z = st;
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+            z ^= z >> 31;
+            const int j = static_cast<int>(z % static_cast<uint64_t>(i + 1));
+            const int8_t t = v[i];
+            v[i] = v[j];
+            v[j] = t;
+        }
+    };
+    const int half = n_rot / 2;
+    int8_t pair[D], rest[D];
+    shuffled(pair, half, 1);
+    shuffled(rest, D - n_rot, 2);
+    for (int d = 0; d < D; ++d) s[d] = d < n_rot ? pair[d % half] : rest[d - n_rot];
+}
+
 SEAL_HD void fwht(float x[D]) {
     for (int len = 1; len < D; len <<= 1) {
         for (int i = 0; i < D; i += (len << 1)) {

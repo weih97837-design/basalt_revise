@@ -196,7 +196,26 @@ static void test_block_mse() {
   }
 }
 
+static void test_key_signs() {
+  int8_t s[D];
+  key_signs(s, 64);
+  int sum = 0, pair_sum = 0;
+  bool unit = true, paired = true;
+  for (int d = 0; d < D; ++d) {
+    unit = unit && (s[d] == 1 || s[d] == -1);
+    sum += s[d];
+  }
+  for (int d = 0; d < 32; ++d) {
+    paired = paired && s[d] == s[d + 32];
+    pair_sum += s[d];
+  }
+  CHECK(unit, "key signs are +1 or -1");
+  CHECK(paired, "the two dimensions of a rotary pair share their sign");
+  CHECK(sum == 0 && pair_sum == 0, "key signs are balanced");
+}
+
 int main() {
+  test_key_signs();
   test_codebook();
   test_rotation();
   test_bf16();
