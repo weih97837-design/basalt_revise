@@ -197,24 +197,6 @@ jobs:
           export TEMP="$PWD/build/tmp" TMP="$PWD/build/tmp" TMPDIR="$PWD/build/tmp"
           ctest --test-dir build -L cpu -LE avx512 -j 4 --output-on-failure --timeout 300
 
-      # temporary (seal-kv only): the codec tests as a download for a machine with no toolchain
-      - name: Collect the seal codec tests
-        if: matrix.os == 'windows-2022'
-        run: |
-          mkdir seal-tests
-          find build -name seal_codec_test.exe -exec cp {} seal-tests/ \;
-          find build -name seal_gpu_parity.exe -exec cp {} seal-tests/ \;
-          find "$(cygpath -u "$CUDA_PATH")" -name 'cudart64_*.dll' -exec cp {} seal-tests/ \;
-          ls -l seal-tests
-
-      - name: Upload the seal codec tests
-        if: matrix.os == 'windows-2022'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: seal-tests
-          path: seal-tests
-          if-no-files-found: error
-
       - name: Upload test logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
