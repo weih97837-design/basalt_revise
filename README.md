@@ -3,8 +3,8 @@
 <p align="center">A local inference server for <b>Qwen4-35B-A3B</b> on Windows, built around a small, tightly packed KV cache.</p>
 
 > [!IMPORTANT]
-> **Densillion is for Windows with Qwen4 only.** It supports Windows x64, the Qwen4-35B-A3B model and an NVIDIA Blackwell
-> GPU. It runs no other model, and there is no Linux or macOS version. The source tree still holds code, and `docs/` still
+> **Densillion is for Windows with Qwen4 only, on one GPU.** It supports Windows x64, the Qwen4-35B-A3B model and an NVIDIA
+> Blackwell GPU. Multiple GPUs are not supported. It runs no other model, and there is no Linux or macOS version. The source tree still holds code, and `docs/` still
 > holds pages, for other models and platforms from the project it was forked from: none of that is in the releases,
 > tested or supported here. Use the [manual](manual/running.md) instead.
 
@@ -14,11 +14,11 @@ page that shows requests, slots, hardware and logs.
 
 ## What it does
 
-- **C2B compressed KV cache.** Keys and values are stored at about 3.6 KB a token, against 6.4 KB for NVFP4: 43% less
-  VRAM for the same context. Eight slots of 256K tokens need about 9 GiB instead of 14 GiB. In our tests the answers
-  match the uncompressed cache, including finding eight passwords hidden across a 256K context filled to 99%.
-- **Batch decode on a compressed KV.** Up to eight requests decode together in shared batch windows, with the KV in
-  `c2b` or `nvfp4`. Each request gets the same tokens it would get alone.
+- **QuarkKV compressed KV cache.** Keys are stored at 3 bits a value and values at 2, about 4.5 KB a token against 6.4 KB
+  for NVFP4: about 30% less VRAM for the same context. In our tests it found eight labels hidden across a prompt of
+  500,000 tokens, and answered a set of 20 questions as v0.8.1 did.
+- **Batch decode on a compressed KV.** Up to eight requests decode together in shared batch windows. Each request gets
+  the same tokens it would get alone.
 - **Prompt reads that leave decoding running.** A new long prompt is read in chunks (2,048 tokens by default), and
   the requests already decoding run between the chunks, so they pause for one chunk at most instead of the whole
   prompt.
@@ -30,13 +30,12 @@ page that shows requests, slots, hardware and logs.
 
 ## Speed
 
-Measured on an RTX 5090 with the C2B cache:
+Measured on an RTX 5090 with QuarkKV:
 
 | | |
 |---|---:|
-| Prompt reading, 40K tokens | about 22,500 tokens/s |
-| Decode, one request | about 425 tokens/s |
-| Decode, eight requests at once | about 1,300 tokens/s in all |
+| Prompt reading, 40K tokens | about 21,700 tokens/s |
+| Decode, one request | about 450 tokens/s |
 
 ## Requirements
 
@@ -66,7 +65,7 @@ Measured on an RTX 5090 with the C2B cache:
        "alias": "qwen4-35b-a3b",
        "model": "models/<the model pack file>",
        "gpu": "0",
-       "kv": "c2b",
+       "kv": "quark",
        "max-context": 262144,
        "max-running": 8
      }],
@@ -78,6 +77,9 @@ Measured on an RTX 5090 with the C2B cache:
      "server": { "port": 8080 }
    }
    ```
+
+   Coming from v0.8.1: `"kv": "c2b"` (and `nvfp4` or any other format) is no longer accepted. Change it to `"quark"` or
+   remove the line. Conversations that C2B saved to disk are read again once.
 
 5. Start the server:
 
@@ -97,7 +99,7 @@ work and your card. `max-context` goes up to 1,048,576, the model's native conte
 
 | Setting | What it does |
 |---|---|
-| `kv` | The KV cache format: `c2b` (compressed, the smallest) or `nvfp4`. |
+| `kv` | The KV cache format. A release has one, `quark` (QuarkKV): write it or leave `kv` out. |
 | `max-context` | The longest conversation a slot holds, in tokens. |
 | `max-running` | How many requests decode at once (the slots). |
 | `prefill-between` | The chunk size, in tokens, of a prompt read while other requests decode. `0` reads the whole prompt at once. |

@@ -37,7 +37,7 @@ A tested config:
       "alias": "qwen4-35b-a3b",
       "model": "models/<pack file>.basalt",
       "gpu": "0",
-      "kv": "c2b",
+      "kv": "quark",
       "max-context": 262144,
       "max-running": 8,
       "vision": "off",
@@ -64,7 +64,7 @@ See [configuration](configuration.md) for every setting.
 
 ## KV cache
 
-`"kv"` picks the format. `"c2b"` is compressed and uses about 3.6 KB per token. `"nvfp4"` uses about 6.4 KB per token. Eight slots of 262144 tokens need about 9 GiB with `c2b` and about 14 GiB with `nvfp4`, when every slot is full. KV is backed on demand as conversations grow, so you do not pay all of it at once.
+The K/V cache is QuarkKV, about 4.5 KB per token: `"kv": "quark"`, or leave `kv` out. KV is backed on demand as conversations grow, so you do not pay all of it at once.
 
 ## Start-up
 
@@ -76,11 +76,10 @@ Batched serving loads every CUDA kernel at start. This costs about 300 MiB of VR
 
 `"max-running"` sets how many requests run at once. The tested config uses 8. Every slot can reach the whole `max-context`. A request longer than that is refused with a 400 that names the length.
 
-Measured on an RTX 5090 with `c2b`:
+Measured on an RTX 5090:
 
-- A 40K-token prompt read at about 22,500 tok/s.
-- Single decode at about 425 tok/s.
-- Eight requests at once at about 1,300 tok/s in all.
+- A 40K-token prompt read at about 21,700 tok/s.
+- Single decode at about 450 tok/s.
 
 ## The console log
 

@@ -27,14 +27,8 @@ When the pack is built, `--ple-q nvfp4` writes the n-gram table as NVFP4 instead
 
 The KV cache grows with the total context over all slots (`max-running` × `max-context`), so pick the two to suit your work and your card.
 
-Densillion recommends `c2b`; `nvfp4` is the usual alternative. Every format is listed in [configuration](configuration.md#engine-context-and-kv).
-
-| Format | Size per token |
-| --- | --- |
-| `"kv": "c2b"` | about 3.6 KB, compressed |
-| `"kv": "nvfp4"` | about 6.4 KB |
-
-Eight slots of 262,144 tokens need about 9 GiB with `c2b` and about 14 GiB with `nvfp4`, when every slot is full. KV is backed on demand as conversations grow, so you do not pay for all of it up front.
+The K/V cache is QuarkKV (`"kv": "quark"`, or leave `kv` out), about 4.5 KB a token. It is the only format of a
+release. KV is backed on demand as conversations grow, so you do not pay for all of it up front.
 
 ## Drafting
 
@@ -49,7 +43,7 @@ The drafter is given a draft vocabulary (`data/draft-vocab/qwen4-mtp.txt`, the `
 
 ## Several requests at once
 
-`max-running` sets the slots. Slots with a compressed KV cache (`c2b` or `nvfp4`) decode together in shared batch
+`max-running` sets the slots. The slots decode together in shared batch
 windows instead of taking turns, and every row gives the same tokens it would alone. When a new request arrives while
 others decode, its prompt is read in chunks (`prefill-between`, 2,048 tokens by default) with the other slots' decode
 windows run between the chunks, so a decoding request waits at most one chunk instead of the whole prompt.
@@ -66,7 +60,7 @@ Vision is off by default. Set the model's `vision` to `dynamic` to turn it on. T
 
 | Setting | Default | What it does here |
 | --- | --- | --- |
-| `kv` | `fp16` | `c2b` recommended, as above. |
+| `kv` | `quark` | QuarkKV, as above. |
 | `max-context` | 8,192 | Up to 1,048,576. |
 | `max-running` | 1 | The most requests that run at once, 1 to 64. Every slot's cells and state come from the KV pool. Requests beyond the slots queue and are admitted as the pool has room. |
 | `drafter` | `dflash2` | `dflash2` or `mtp`. |
@@ -86,11 +80,10 @@ Decode windows run the routed experts with 16-bit activations. Prompt reads of 1
 
 ## Measured speed
 
-On an RTX 5090 with `kv` set to `c2b`:
+On an RTX 5090:
 
-- A 40K-token prompt reads at about 22,500 tok/s.
-- A single request decodes at about 425 tok/s.
-- Eight requests at once reach about 1,300 tok/s in total.
+- A 40K-token prompt reads at about 21,700 tok/s.
+- A single request decodes at about 450 tok/s.
 
 ## Chat
 
@@ -110,7 +103,7 @@ Sampling defaults come from the checkpoint's `generation_config.json`: temperatu
       "alias": "qwen4-35b-a3b",
       "model": "models/<pack file>.basalt",
       "gpu": "0",
-      "kv": "c2b",
+      "kv": "quark",
       "max-context": 262144,
       "max-running": 8,
       "vision": "off",

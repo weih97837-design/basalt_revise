@@ -52,21 +52,13 @@ Precedence: command line, then config file, then defaults. A wrong block or an u
 | Setting | Type, values | Default | What it does |
 |---|---|---|---|
 | `max-context` | tokens | 8192 | Longest context. Every slot reaches it. The KV cache grows with it. |
-| `kv` | `fp16`, `int8`, `nvfp4`, `q4_0`, `k8v4`, `k8v5`, `c2b`, `c3b`, `c4b` | `fp16` | KV storage. Densillion recommends `c2b`. |
+| `kv` | `quark` | `quark` | KV storage: QuarkKV. |
 
-KV formats for Qwen4-35B-A3B:
+A release has one format, QuarkKV (`quark`): trellis-coded, 3 bits a value for the keys and 2 for the values, about
+4.5 KB per token. KV is backed on demand as conversations grow. `c2b` and the other formats of earlier versions are not
+accepted.
 
-- `fp16`: the default.
-- `int8`: half of `fp16`'s VRAM.
-- `nvfp4`: about 6.4 KB per token.
-- `c2b`: trellis-coded, about 3.6 KB per token. Densillion recommends this.
-- `c3b`, `c4b`: trellis-coded at 3 or 4 bits a value.
-- `q4_0`: 4-bit after rotation.
-- `k8v4`, `k8v5`: experimental.
-
-Eight slots of 262144 tokens need about 9 GiB with `c2b` and 14 GiB with `nvfp4`, when every slot is full. KV is backed on demand as conversations grow.
-
-The trellis formats do not work with the prompt cache (`prompt-cache`), with `kv-resident` (KV streaming) or with a layer split.
+QuarkKV does not work with `kv-resident` (KV streaming) or with a layer split.
 
 ## Several requests at once
 
@@ -75,7 +67,7 @@ The trellis formats do not work with the prompt cache (`prompt-cache`), with `kv
 | `prefill-between` | tokens, a multiple of 256 | 2048 (`0` = off) | While other slots decode, a new prompt is read in chunks of N tokens with their decode windows between, so no decoder waits longer than one chunk. |
 | `prefill-between-share` | 0.05 to 4 | 0.5 | How long the decode windows between two chunks run, as a share of a chunk's time. |
 
-Slots whose KV is compressed (`c2b`, `nvfp4`) decode together in shared batch windows; each row gives the same tokens it would alone.
+Slots decode together in shared batch windows; each row gives the same tokens it would alone.
 
 ## Memory and experts
 
@@ -119,7 +111,7 @@ This configuration was tested on an RTX 5090:
       "alias": "qwen4-35b-a3b",
       "model": "models/<pack file>.basalt",
       "gpu": "0",
-      "kv": "c2b",
+      "kv": "quark",
       "max-context": 262144,
       "max-running": 8,
       "vision": "off",
@@ -142,4 +134,4 @@ This configuration was tested on an RTX 5090:
 }
 ```
 
-With this configuration on an RTX 5090 and `c2b`: a 40K-token prompt reads at about 22,500 tok/s, single decode runs at about 425 tok/s, and eight requests at once run at about 1,300 tok/s in all.
+With this configuration on an RTX 5090: a 40K-token prompt reads at about 21,700 tok/s, and a single request decodes at about 450 tok/s.

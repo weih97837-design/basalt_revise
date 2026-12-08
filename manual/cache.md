@@ -6,20 +6,15 @@ next turn does not read them again.
 
 ## KV formats
 
-Choose the format with `kv` in the model's entry of the configuration file.
+The K/V cache is **QuarkKV**, about 4.5 KB a token. It is the only format of a release: set `"kv": "quark"` in the
+model's entry of the configuration file, or leave `kv` out.
 
-| `kv` | Bytes a token | Eight full slots of 262,144 tokens |
-|---|---:|---:|
-| `c2b` | about 3.6 KB | about 9 GiB |
-| `nvfp4` | about 6.4 KB | about 14 GiB |
+QuarkKV is compressed: each block of 16 tokens is rotated, shifted by its mean and coded with a trellis codebook, with
+one small scale per token. Keys take 3 bits a value and values 2, because attention suffers more from a coarse key. It
+needs about 30% less VRAM than an NVFP4 cache (6.4 KB a token). The first 128 tokens of a conversation and the most
+recent ones stay in FP16.
 
-`c2b` is a compressed format: each block of 16 tokens is rotated, shifted by its mean and coded with a trellis
-codebook, with one small scale per token. It needs 43% less VRAM than `nvfp4`, and in our tests its answers match an
-uncompressed cache, from short questions to eight passwords hidden in a 256K context filled to 99%. Its decode speed
-is close to `nvfp4`'s.
-
-The KV cache is backed as a conversation grows: eight slots that hold short conversations take little VRAM. The
-figures above are for every slot full at once.
+The KV cache is backed as a conversation grows: eight slots that hold short conversations take little VRAM.
 
 ## When VRAM runs short
 
