@@ -122,38 +122,8 @@ static void test_encoder() {
   }
   CHECK(mse[0] < 0.078, "b=2 mse/4 below 0.078");
   CHECK(mse[1] < 0.024, "b=3 mse/4 below 0.024");
-  CHECK(mse[2] < 0.0058, "b=4 mse/4 below 0.0058 (CPTC L = 10: 3.79 effective bits)");
-  CHECK(mse[0] > mse[1] && mse[1] > mse[2], "mse decreases as b grows");
-}
-
-static void test_block() {
-  CHECK(block_bytes(2) == 1200, "block_bytes(2) == 1200");
-  float cb[CODEBOOK];
-  build_codebook(cb);
-  std::mt19937 rng(777);
-  std::normal_distribution<float> nd(0.0f, 1.0f);
-  for (int b : {2, 4}) {
-    std::vector<float> off(D);
-    for (int d = 0; d < D; ++d) off[d] = nd(rng);
-    std::vector<float> x(BLOCK * D);
-    for (int t = 0; t < BLOCK; ++t)
-      for (int d = 0; d < D; ++d) x[t * D + d] = off[d] + 3.0f * nd(rng);
-    const int nb = block_bytes(b);
-    std::vector<uint8_t> buf(nb + 64, 0xA5);
-    encode_block(x.data(), b, cb, buf.data());
-    bool overrun = false;
-    for (int i = nb; i < nb + 64; ++i)
-      if (buf[i] != 0xA5) overrun = true;
-    CHECK(!overrun, "encode_block writes nothing past block_bytes(b)");
-    std::vector<float> y(BLOCK * D, 0.0f);
-    decode_block(buf.data(), b, cb, y.data());
-    double num = 0.0, den = 0.0;
-    for (int i = 0; i < BLOCK * D; ++i) {
-      double e = double(x[i]) - y[i];
-      num += e * e;
-      den += double(x[i]) * x[i];
-    }
-    std::printf("block b=%d: rel err = %.6f\n", b, num / den);
+  CHECK(mse[2] < 0.0058, "b=4 mse/4 below 0.0058 (CPTC L = 10: 3.79 effective bits)
+", b, num / den);
     CHECK(num / den < (b == 2 ? 0.12 : 0.01), "block round trip relative error");
     int mism = 0;
     for (int t = 0; t < BLOCK; ++t)
