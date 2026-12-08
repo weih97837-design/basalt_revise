@@ -25,7 +25,7 @@ __device__ __forceinline__ long long seal_row(const QsaAttnPools& p, int cell, i
     return (dense * kv_heads + kvh) * page_size + cell % page_size;
 }
 
-// Values [d0, d0 + N) of a sealed row's key (value = false) or value, in the rotated domain.
+// Values [d0, d0 + N) of a sealed row's key (value = false) or value, in the rotated domain. N = 8: d0 is a multiple of 8.
 template <int N>
 __device__ __forceinline__ void seal_load(const QsaAttnPools& p, bool value, long long row, int kv_heads, int page_size,
                                           int d0, float* out) {
@@ -42,13 +42,29 @@ __device__ __forceinline__ void seal_load(const QsaAttnPools& p, bool value, lon
     const uint8_t* mean = scales + seal::BLOCK * 2;
     const float a = seal::from_bf16(__ldg(reinterpret_cast<const uint16_t*>(scales) + t));
     const float m = seal::from_bf16(__ldg(reinterpret_cast<const uint16_t*>(mean + seal::D / 2)));
+    if constexpr (N == 8) {
+        // The eight windows span at most 7 * 4 + 10 = 38 bits from an offset of at most 24: two code words, read once.
+        // The eight means are one word. (The windows past the row's end wrap to its first word.)
+        const int bit = b * d0, i = bit >> 5;
+        const unsigned long long two =
+            (unsigned long long) __ldg(code + i) | ((unsigned long long) __ldg(code + (i + 1 == words ? 0 : i + 1)) << 32);
+        const unsigned long long bits = two >> (bit & 31);
+        const uint32_t means = __ldg(reinterpret_cast<const uint32_t*>(mean) + (d0 >> 3));
 #pragma unroll
-    for (int k = 0; k < N; ++k) {
-        const int d = d0 + k, bit = b * d, i = bit >> 5;
-        const uint32_t w = __funnelshift_r(__ldg(code + i), __ldg(code + (i + 1 == words ? 0 : i + 1)), bit & 31) &
-                           (uint32_t) (seal::CODEBOOK - 1);
-        const int u = (__ldg(mean + (d >> 1)) >> ((d & 1) * 4)) & 15;
-        out[k] = a * __ldg(p.seal_codebook + w) + m * (float) (u - 8);
+        for (int k = 0; k < 8; ++k) {
+            const uint32_t w = (uint32_t) (bits >> (b * k)) & (uint32_t) (seal::CODEBOOK - 1);
+            const int u = (means >> (4 * k)) & 15;
+            out[k] = a * __ldg(p.seal_codebook + w) + m * (float) (u - 8);
+        }
+    } else {
+#pragma unroll
+        for (int k = 0; k < N; ++k) {
+            const int d = d0 + k, bit = b * d, i = bit >> 5;
+            const uint32_t w = __funnelshift_r(__ldg(code + i), __ldg(code + (i + 1 == words ? 0 : i + 1)), bit & 31) &
+                               (uint32_t) (seal::CODEBOOK - 1);
+            const int u = (__ldg(mean + (d >> 1)) >> ((d & 1) * 4)) & 15;
+            out[k] = a * __ldg(p.seal_codebook + w) + m * (float) (u - 8);
+        }
     }
 }
 
