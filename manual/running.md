@@ -2,7 +2,7 @@
 
 ## Install
 
-Densillion runs on Windows x64 only, with one NVIDIA Blackwell GPU. You need Windows 10 1903 or newer, a GPU of compute capability 12.0 such as an RTX 5090, a CUDA 13 driver, and Python 3.12 or newer. Leave enough RAM free for the experts that do not fit in VRAM.
+**Densillion is for Windows with Qwen4 only:** it runs on Windows x64 only, with one NVIDIA Blackwell GPU, and serves Qwen4-35B-A3B only. There is no Linux or macOS version. You need Windows 10 1903 or newer, a GPU of compute capability 12.0 such as an RTX 5090, a CUDA 13 driver, and Python 3.12 or newer. Leave enough RAM free for the experts that do not fit in VRAM.
 
 Download `densillion-<version>-windows-x64.zip` from https://github.com/weih97837-design/densillion/releases and unpack it. The archive holds no CUDA libraries and no Python environment.
 

@@ -2,6 +2,12 @@
 
 <p align="center">A local inference server for <b>Qwen4-35B-A3B</b> on Windows, built around a small, tightly packed KV cache.</p>
 
+> [!IMPORTANT]
+> **Densillion is for Windows with Qwen4 only.** It supports Windows x64, the Qwen4-35B-A3B model and an NVIDIA Blackwell
+> GPU. It runs no other model, and there is no Linux or macOS version. The source tree still holds code, and `docs/` still
+> holds pages, for other models and platforms from the project it was forked from: none of that is in the releases,
+> tested or supported here. Use the [manual](manual/running.md) instead.
+
 Densillion runs Qwen4-35B-A3B on one NVIDIA Blackwell GPU (compute capability 12.0, such as the RTX 5090) under Windows x64.
 The experts that do not fit in VRAM stay in system RAM. The server speaks the OpenAI and Anthropic APIs and has a web
 page that shows requests, slots, hardware and logs.
