@@ -28,16 +28,17 @@ Both columns are formats of the **KV cache**; the model weights are NVFP4 either
 |---|---:|---:|
 | Bits per stored value, scales included | 4.5 | keys 3.3, values 2.3 |
 | VRAM per token of context | 6.4 KB | **4.5 KB** (30% less) |
-| Prompt reading | 19,300 tokens/s | **21,700 tokens/s** (12% faster) |
+| Prompt reading | 19,300 tokens/s | **20,000 tokens/s** (4% faster) |
 | Decoding | **about 5% faster** | |
-| Same next token as the reference, continuing the text (English / Chinese) | 94.6% / 90.4% | **94.9% / 91.4%** |
-| The same, on passages repeated from far back (English / Chinese) | **99.6% / 99.6%** | 99.5% / 99.5% |
-| KL divergence from the reference, continuing the text (English / Chinese) | 0.024 / 0.037 | **0.023 / 0.035** |
-| The same, on passages repeated from far back (English / Chinese) | **0.0034 / 0.0078** | 0.0046 / 0.011 |
+| Same next token as the reference, continuing the text (English / Chinese) | 94.6% / 90.4% | **95.3% / 91.4%** |
+| The same, on passages repeated from far back (English / Chinese) | 99.6% / 99.6% | 99.7% / 99.5% |
+| KL divergence from the reference, continuing the text (English / Chinese) | 0.024 / 0.037 | **0.019 / 0.032** |
+| The same, on passages repeated from far back (English / Chinese) | **0.0034 / 0.0078** | 0.0035 / 0.0097 |
 
 The reference is the engine on QuarkKV's own path with nothing compressed, every key and value in FP16. A lower KL
-divergence is closer to it. About 4,000 positions are scored in each case. The two formats are on a par: neither leads
-by more than these measurements can tell apart, and QuarkKV's gain is the memory. The NVFP4 column also carries
+divergence is closer to it. About 4,000 positions are scored in each case. QuarkKV is closer on continuing the text; on
+repeated passages NVFP4 is as close or closer, within what these measurements can tell apart. QuarkKV's main gain is
+the memory. The NVFP4 column also carries
 whatever differs between its kernels and the reference's. A release offers QuarkKV only; the NVFP4 column and the
 reference were measured with a test build.
 
