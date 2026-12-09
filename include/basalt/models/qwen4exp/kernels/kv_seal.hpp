@@ -10,6 +10,7 @@
 #include "basalt/models/qwen4exp/kernels/qsa.hpp"
 
 #include <cstdint>
+#include <string>
 
 namespace basalt::kernels {
 
@@ -19,10 +20,17 @@ inline constexpr int kKvSealSink = 128;   ///< cells never sealed: the first one
 inline constexpr int kKvSealRing = 512;   ///< cells of the dense ring
 inline constexpr int kKvSealLag = 208;    ///< a block is sealed once it ends this far behind the head (draft rollback)
 
-/// Measurements only (a test build): the dense ring holds the whole context and nothing is sealed, so a run takes
-/// QuarkKV's path with nothing lost.  Set before the states are built.
+/// Measurements only (a test build), all set before the states are built:
+/// unsealed - nothing is sealed, so a run takes QuarkKV's path with nothing lost;
 void kv_seal_set_unsealed(bool unsealed);
-bool kv_seal_unsealed();
+/// layers - one character a QSA layer, its key bits '2' to '4' or '-' for a layer that is never sealed;
+void kv_seal_set_layers(const std::string& layers);
+const std::string& kv_seal_layers();
+/// capture - the prompt path appends its K, V and a sample of its queries to this file (prefill/qsa.cpp).
+void kv_seal_set_capture(const std::string& path);
+const std::string& kv_seal_capture();
+/// Under unsealed or layers the dense ring holds the whole context.
+bool kv_seal_full_ring();
 
 /// Bytes of the store for `max_cells` cells of one layer.
 uint64_t kv_seal_store_bytes(const QsaShapes& s, int format, int64_t max_cells);

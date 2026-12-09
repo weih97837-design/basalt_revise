@@ -50,6 +50,7 @@ struct KvHostPools {
     int32_t* sealed = nullptr;              ///< (1,) device: the first cell not yet sealed
     const float* codebook = nullptr;
     const int8_t* signs = nullptr;
+    int32_t hold = 0;                       ///< measurements (kv_seal.hpp): this layer is never sealed
     /// The block of the copy that holds logical block `b`.
 #ifdef __CUDACC__
     __host__ __device__

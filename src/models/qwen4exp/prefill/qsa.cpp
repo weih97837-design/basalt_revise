@@ -23,10 +23,66 @@
 #include <cstring>
 #include <vector>
 #include <exception>
+#include <initializer_list>
+#include <utility>
 #include <string>
 
 namespace basalt::prefill {
 using namespace detail;
+
+namespace {
+
+// A test build's BASALT_QUARK_CAPTURE (kv_seal.hpp), for the offline study of the K/V codec.  Records, appended:
+// int64 {kind, qsa layer, p0, T, n, cap}, then
+//   kind 1: the chunk's K and V, each T x 2 x 256 floats, rotated as the cache holds them (n = cap = 0);
+//   kind 2: n sampled queries (every 32nd position): int32 position[n], width[n], cells[n x cap], then the queries,
+//           n x heads x 256 floats, rotated.  A query's cells are cells[i][0 .. width[i]).
+constexpr int64_t kCaptureEvery = 32;
+
+bool capture_write(const std::string& path, const int64_t (&head)[6],
+                   std::initializer_list<std::pair<const void*, size_t>> parts) {
+    FILE* f = std::fopen(path.c_str(), "ab");
+    if (f == nullptr) return false;
+    bool ok = std::fwrite(head, sizeof head, 1, f) == 1;
+    for (const auto& p : parts) ok = ok && std::fwrite(p.first, 1, p.second, f) == p.second;
+    return std::fclose(f) == 0 && ok;
+}
+
+bool capture_kv(int64_t layer, int64_t p0, int64_t T, const float* k, const float* v, void* stream) {
+    std::vector<float> hk((size_t) T * 512), hv((size_t) T * 512);
+    if (cudaStreamSynchronize((cudaStream_t) stream) != cudaSuccess ||
+        cudaMemcpy(hk.data(), k, hk.size() * 4, cudaMemcpyDeviceToHost) != cudaSuccess ||
+        cudaMemcpy(hv.data(), v, hv.size() * 4, cudaMemcpyDeviceToHost) != cudaSuccess)
+        return false;
+    const int64_t head[6] = {1, layer, p0, T, 0, 0};
+    return capture_write(basalt::kernels::kv_seal_capture(), head, {{hk.data(), hk.size() * 4}, {hv.data(), hv.size() * 4}});
+}
+
+bool capture_queries(int64_t layer, int64_t p0, int64_t T, int64_t cap, int64_t row, const float* q,
+                     const int32_t* ids, const int32_t* steps, void* stream) {
+    std::vector<int32_t> pos, width, cells, step((size_t) T * basalt::kernels::kStepCount), all((size_t) (T * cap));
+    std::vector<float> queries;
+    if (cudaStreamSynchronize((cudaStream_t) stream) != cudaSuccess ||
+        cudaMemcpy(step.data(), steps, step.size() * 4, cudaMemcpyDeviceToHost) != cudaSuccess ||
+        cudaMemcpy(all.data(), ids, all.size() * 4, cudaMemcpyDeviceToHost) != cudaSuccess)
+        return false;
+    for (int64_t r = 0; r < T; ++r) {
+        if ((p0 + r) % kCaptureEvery != kCaptureEvery - 1) continue;
+        pos.push_back((int32_t) (p0 + r));
+        width.push_back(step[(size_t) (r * basalt::kernels::kStepCount + basalt::kernels::kStepWidth)]);
+        cells.insert(cells.end(), all.begin() + r * cap, all.begin() + (r + 1) * cap);
+        queries.resize(queries.size() + (size_t) row);
+        if (cudaMemcpy(queries.data() + queries.size() - row, q + r * row, (size_t) row * 4, cudaMemcpyDeviceToHost) !=
+            cudaSuccess)
+            return false;
+    }
+    const int64_t head[6] = {2, layer, p0, T, (int64_t) pos.size(), cap};
+    return capture_write(basalt::kernels::kv_seal_capture(), head,
+                         {{pos.data(), pos.size() * 4}, {width.data(), width.size() * 4},
+                          {cells.data(), cells.size() * 4}, {queries.data(), queries.size() * 4}});
+}
+
+}  // namespace
 
 bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
     // ======================= QSA =======================
@@ -98,6 +154,11 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
         if (st.kv_rot) {   // rotated K and V (kv_q4.hpp), the queries below too, the output back
             basalt::kernels::fwht256_inplace_cuda(m.Kc, T * 2, m.cs);
             basalt::kernels::fwht256_inplace_cuda(m.Vc, T * 2, m.cs);
+        }
+        if (sealed && !basalt::kernels::kv_seal_capture().empty() &&
+            !capture_kv((int64_t) qsa_index, p0, (int64_t) T, m.Kc, m.Vc, m.cs)) {
+            err = "prefill: BASALT_QUARK_CAPTURE: the K and V were not written";
+            return false;
         }
         if (st.kv_k8v5)
             basalt::kernels::kv_append_k8v5(st.k_q80, st.v_q51, st.page_table, p0, T, m.Kc, m.Vc, s, m.cs,
@@ -247,6 +308,12 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
                 std::fclose(f);
             }
         }
+    }
+    if (sealed && !basalt::kernels::kv_seal_capture().empty() &&
+        !capture_queries((int64_t) qsa_index, p0, (int64_t) T, (int64_t) m.cap, (int64_t) ZV, m.q, m.sel_ids,
+                         m.steps_dev, m.cs)) {
+        err = "prefill: BASALT_QUARK_CAPTURE: the queries were not written";
+        return false;
     }
     basalt::kernels::QsaAttnPools pools = staged ? pools_of(m.stage, m.ident_table)
                                                  : core::qsa_attn_pools(st);

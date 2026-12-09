@@ -169,11 +169,16 @@ void step_launch(const QsaSegTable& t, const KvHostPools& host, int n_seg, const
 }
 
 bool g_unsealed = false;   // kv_seal_set_unsealed
+std::string g_layers, g_capture;
 
 }  // namespace
 
 void kv_seal_set_unsealed(bool unsealed) { g_unsealed = unsealed; }
-bool kv_seal_unsealed() { return g_unsealed; }
+void kv_seal_set_layers(const std::string& layers) { g_layers = layers; }
+const std::string& kv_seal_layers() { return g_layers; }
+void kv_seal_set_capture(const std::string& path) { g_capture = path; }
+const std::string& kv_seal_capture() { return g_capture; }
+bool kv_seal_full_ring() { return g_unsealed || !g_layers.empty(); }
 
 uint64_t kv_seal_store_bytes(const QsaShapes& s, int format, int64_t max_cells) {
     const int64_t blocks = std::max<int64_t>(1, (std::max<int64_t>(0, max_cells - kKvSealSink) + seal::BLOCK - 1) / seal::BLOCK);
@@ -187,13 +192,13 @@ uint64_t kv_seal_scratch_bytes(const QsaShapes& s, int format, int n_seg) {
 }
 
 void kv_seal_step(const KvHostPools& host, const int32_t* step, const QsaShapes& s, void* scratch, void* stream) {
-    if (g_unsealed) return;
+    if (g_unsealed || host.hold) return;
     step_launch<false>(QsaSegTable{}, host, 1, step, s, scratch, stream);
 }
 
 void kv_seal_step_seg(const QsaSegTable& t, const KvHostPools& any, const int32_t* steps, const QsaShapes& s,
                       void* scratch, void* stream) {
-    if (g_unsealed || t.n_seg <= 0) return;
+    if (g_unsealed || any.hold || t.n_seg <= 0) return;
     step_launch<true>(t, any, t.n_seg, steps, s, scratch, stream);
 }
 
@@ -207,7 +212,7 @@ void kv_seal_stage(const KvHostPools& stage, const KvHostPools& host, int64_t n_
 
 void kv_seal_prefill(const KvHostPools& host, const KvHostPools& stage, int64_t n_cells, const QsaShapes& s,
                      void* scratch, uint64_t scratch_bytes, void* stream) {
-    if (g_unsealed) return;
+    if (g_unsealed || host.hold) return;
     cudaStream_t st = (cudaStream_t) stream;
     int32_t first = 0;
     if (cudaMemcpyAsync(&first, host.sealed, sizeof(first), cudaMemcpyDeviceToHost, st) != cudaSuccess ||

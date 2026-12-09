@@ -473,7 +473,7 @@ KvPlan kv_plan(const QsaShapes& s, int64_t max_cells, int64_t ring_cells) {
     if (g_kv_quark && ring_cells <= 0) {
         p.mode = 3;
         p.slots = (basalt::kernels::kKvSealSink + basalt::kernels::kKvSealRing) / s.page_size;
-        if (basalt::kernels::kv_seal_unsealed()) p.slots = std::max(p.slots, p.pages);   // the ring holds it all
+        if (basalt::kernels::kv_seal_full_ring()) p.slots = std::max(p.slots, p.pages);   // the ring holds it all
         return p;
     }
     if (g_kv_resident <= 0 || ring_cells < 0) return p;   // ring_cells < 0: always fully resident
@@ -1182,7 +1182,7 @@ basalt::kernels::QsaAttnPools qsa_attn_pools(const QsaState& st) {
     else if (st.kv_int8) { pools.k_q = st.k_q; pools.v_q = st.v_q; pools.k_scale = st.k_scale; pools.v_scale = st.v_scale; }
     else { pools.k_pool = st.k_pool; pools.v_pool = st.v_pool; }
     if (st.quark != 0) {
-        pools.quark = st.quark;
+        pools.quark = st.host.quark;   // st.quark sizes the store; a measured layer may code narrower (kv_seal.hpp)
         pools.seal_sink_pages = st.host.sink_blocks;
         pools.seal_ring_pages = st.host.ring_blocks;
         pools.seal_store = st.host.store;

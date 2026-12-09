@@ -268,6 +268,28 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
             basalt::kernels::kv_seal_set_unsealed(true);   // the reference the coded formats are measured against
             basalt::log::warn("basalt generate", "measurement mode: QuarkKV with nothing sealed, every cell in FP16");
         }
+        const char* layers = cli::kv_test_build() ? std::getenv("BASALT_QUARK_LAYERS") : nullptr;
+        if (layers != nullptr && *layers != '\0') {
+            int widest = 0;
+            for (const char* c = layers; *c != '\0'; ++c) {
+                if (*c != '-' && (*c < '2' || *c > '4')) {
+                    basalt::log::error("basalt generate",
+                                       "BASALT_QUARK_LAYERS is a character a layer, 2, 3, 4 or - (got %s)", layers);
+                    return 2;
+                }
+                if (*c != '-' && *c - '0' > widest) widest = *c - '0';
+            }
+            if (widest != 0) quark_format = widest << 4 | (quark_format & 15);   // the store holds the widest
+            basalt::kernels::kv_seal_set_layers(layers);
+            basalt::log::warn("basalt generate", "measurement mode: QuarkKV by layer %s, V %d bit", layers,
+                              quark_format & 15);
+        }
+        const char* capture = cli::kv_test_build() ? std::getenv("BASALT_QUARK_CAPTURE") : nullptr;
+        if (capture != nullptr && *capture != '\0') {
+            basalt::kernels::kv_seal_set_capture(capture);
+            basalt::log::warn("basalt generate",
+                              "measurement mode: QuarkKV captures prompts' K, V and sampled queries");
+        }
         if (bits != nullptr || signs != nullptr)
             basalt::log::warn("basalt generate", "measurement mode: QuarkKV at k%dv%d, key signs %s",
                               quark_format >> 4, quark_format & 15, key_signs ? "on" : "off");
