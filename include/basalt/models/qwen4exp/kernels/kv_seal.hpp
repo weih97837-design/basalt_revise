@@ -26,6 +26,8 @@ void kv_seal_set_unsealed(bool unsealed);
 /// layers - one character a QSA layer, its key bits '2' to '4' or '-' for a layer that is never sealed;
 void kv_seal_set_layers(const std::string& layers);
 const std::string& kv_seal_layers();
+/// unbiased - the keys' or values' token scales are stored as seal::unbiased_scale (the same format and decoder);
+void kv_seal_set_unbiased(bool keys, bool values);
 /// capture - the prompt path appends its K, V and a sample of its queries to this file (prefill/qsa.cpp).
 void kv_seal_set_capture(const std::string& path);
 const std::string& kv_seal_capture();

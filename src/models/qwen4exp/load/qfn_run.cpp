@@ -268,6 +268,16 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
             basalt::kernels::kv_seal_set_unsealed(true);   // the reference the coded formats are measured against
             basalt::log::warn("basalt generate", "measurement mode: QuarkKV with nothing sealed, every cell in FP16");
         }
+        const char* unbiased = cli::kv_test_build() ? std::getenv("BASALT_QUARK_UNBIASED") : nullptr;
+        if (unbiased != nullptr && *unbiased != '\0') {
+            const std::string which = unbiased;
+            if (which != "k" && which != "v" && which != "kv") {
+                basalt::log::error("basalt generate", "BASALT_QUARK_UNBIASED is k, v or kv (got %s)", unbiased);
+                return 2;
+            }
+            basalt::kernels::kv_seal_set_unbiased(which != "v", which != "k");
+            basalt::log::warn("basalt generate", "measurement mode: QuarkKV's scales unbiased for %s", unbiased);
+        }
         const char* layers = cli::kv_test_build() ? std::getenv("BASALT_QUARK_LAYERS") : nullptr;
         if (layers != nullptr && *layers != '\0') {
             int widest = 0;

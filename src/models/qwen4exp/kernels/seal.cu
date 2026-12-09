@@ -190,7 +190,7 @@ seal_viterbi_kernel(const float* __restrict__ x,
                     const int8_t* __restrict__ signs,
                     const uint8_t* __restrict__ in,
                     const float* __restrict__ cb,
-                    uint8_t* __restrict__ out, const int32_t* gates, int blocks_per_gate, int tries) {
+                    uint8_t* __restrict__ out, const int32_t* gates, int blocks_per_gate, int tries, int unbiased) {
     if (gates != nullptr && gates[(blockIdx.x >> 4) / blocks_per_gate] == 0) return;
     constexpr int b = B;
     constexpr int SH = SEAL_L - b;
@@ -342,11 +342,17 @@ seal_viterbi_kernel(const float* __restrict__ x,
         __syncthreads();   // the next try overwrites the backpointers the walk read
     }
 
-    if (tid == 0)
+    if (tid == 0) {
+        uint16_t stored = best_sc;
+        if (unbiased != 0 && best_sc != 0) {   // as seal::encode_block: res is the row's residual, codebuf its codes
+            const uint16_t fair = seal::to_bf16(seal::unbiased_scale(res, codebuf, cbs, b));
+            if (fair != 0) stored = fair;
+        }
         memcpy(out + bb + static_cast<size_t>(SEAL_BLOCK) *
                                    static_cast<size_t>(CBN) +
                         static_cast<size_t>(trow) * 2u,
-                    &best_sc, 2);
+                    &stored, 2);
+    }
 
     if (best_sc == 0) {
         for (int i = tid; i < CBN; i += 256) code[i] = 0;
@@ -540,15 +546,15 @@ void seal_encode_blocks(const float* x, int n_blocks, int b, const float* cb,
     switch (b) {
         case 2:
             seal_viterbi_kernel<2><<<grid, SEAL_D, vit_smem, st>>>(
-                x, signs, out, cb, out, gates, blocks_per_gate, g_tries);
+                x, signs, out, cb, out, gates, blocks_per_gate, g_tries, unbiased ? 1 : 0);
             break;
         case 3:
             seal_viterbi_kernel<3><<<grid, SEAL_D, vit_smem, st>>>(
-                x, signs, out, cb, out, gates, blocks_per_gate, g_tries);
+                x, signs, out, cb, out, gates, blocks_per_gate, g_tries, unbiased ? 1 : 0);
             break;
         default:
             seal_viterbi_kernel<4><<<grid, SEAL_D, vit_smem, st>>>(
-                x, signs, out, cb, out, gates, blocks_per_gate, g_tries);
+                x, signs, out, cb, out, gates, blocks_per_gate, g_tries, unbiased ? 1 : 0);
             break;
     }
     seal_check_last("seal_viterbi_kernel launch");

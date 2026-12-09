@@ -246,6 +246,37 @@ static void test_patches() {
   }
 }
 
+// <x, y> / <x, x> of a block's reconstruction y: 1 when it is not shrunk.  The encoder's own scale shrinks it, most at 2
+// bits; the unbiased one does not, and the decoder is the same.
+static void test_unbiased() {
+  float cb[CODEBOOK];
+  build_codebook(cb);
+  std::mt19937 rng(131u);
+  std::normal_distribution<float> nd(0.0f, 1.0f);
+  for (int b = 2; b <= 4; ++b) {
+    double ratio[2];
+    for (int unbiased = 0; unbiased < 2; ++unbiased) {
+      std::mt19937 same(rng);
+      double xy = 0.0, xx = 0.0;
+      for (int n = 0; n < 8; ++n) {
+        std::vector<float> x(BLOCK * D), y(BLOCK * D);
+        for (auto& v : x) v = nd(same);
+        std::vector<uint8_t> buf(block_bytes(b));
+        encode_block(x.data(), b, cb, buf.data(), unbiased != 0);
+        decode_block(buf.data(), b, cb, y.data());
+        for (int i = 0; i < BLOCK * D; ++i) {
+          xy += double(x[i]) * y[i];
+          xx += double(x[i]) * x[i];
+        }
+      }
+      ratio[unbiased] = xy / xx;
+    }
+    std::printf("unbiased b=%d: <x,y>/<x,x> %.4f -> %.4f\n", b, ratio[0], ratio[1]);
+    CHECK(std::fabs(ratio[1] - 1.0) < 0.006, "the unbiased scale leaves no shrinkage");
+    if (b == 2) CHECK(ratio[0] < 0.97, "the encoder's own scale shrinks 2-bit blocks");
+  }
+}
+
 static void test_key_signs() {
   int8_t s[D];
   key_signs(s, 64);
@@ -274,6 +305,7 @@ int main() {
   test_quark_format();
   test_encode_cost();
   test_patches();
+  test_unbiased();
   test_key_signs();
   test_codebook();
   test_rotation();

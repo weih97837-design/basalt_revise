@@ -8,7 +8,7 @@ namespace basalt::kernels {
 // `gates` (optional, device): block i is encoded only while gates[i / blocks_per_gate] != 0, so a captured graph
 // can carry the launch and pay for it only when there is a block to seal.
 void seal_encode_blocks(const float* x, int n_blocks, int b, const float* cb, const int8_t* signs, uint8_t* out,
-                        void* stream, const int32_t* gates = nullptr, int blocks_per_gate = 1);
+                        void* stream, const int32_t* gates = nullptr, int blocks_per_gate = 1, bool unbiased = false);
 // The encoder's work, for measuring: `tries` scales a token (1 to seal::SCALE_TRIES) and whether blocks are patched.
 // Set before the first encode (and before a graph is captured).
 void seal_set_encoder(int tries, bool patches);

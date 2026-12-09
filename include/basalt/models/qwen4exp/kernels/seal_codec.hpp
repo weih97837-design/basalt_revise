@@ -45,6 +45,14 @@ SEAL_HD float sub_rn(float a, float b) {
 #endif
 }
 
+SEAL_HD float add_rn(float a, float b) {
+#ifdef __CUDA_ARCH__
+    return __fadd_rn(a, b);
+#else
+    return a + b;
+#endif
+}
+
 // The delta that corrects a value whose error is `diff`, with steps of `step`, and the squared error it removes.
 SEAL_HD int patch_delta(float diff, float step, float& gain) {
     float r = rintf(diff / step);
@@ -287,6 +295,19 @@ SEAL_HD uint32_t window(const uint8_t* code, int d, int b) {
     return w;
 }
 
+// The scale that leaves a token's residual `e` unbiased under its codewords c: <e, e> / <e, c>.  The scale the search
+// codes with is near the least-error one, whose reconstruction is shrunk (<e, a c> < <e, e>: about 1% for keys and 4%
+// for values on real K/V), while the cells that are never coded are not.  0 when the codewords carry nothing of e.
+SEAL_HD float unbiased_scale(const float* e, const uint8_t* code, const float* cb, int b) {
+    float ee = 0.0f, ec = 0.0f;
+    for (int d = 0; d < D; ++d) {
+        const float c = cb[window(code, d, b)];
+        ee = add_rn(ee, mul_rn(e[d], e[d]));
+        ec = add_rn(ec, mul_rn(e[d], c));
+    }
+    return ec > 0.0f ? ee / ec : 0.0f;
+}
+
 // ---------------------------------------------------------------------------
 // Encoder (host only)
 // ---------------------------------------------------------------------------
@@ -350,7 +371,7 @@ inline float encode_row(const float z[D], int b, const float cb[CODEBOOK], uint8
 // Block codec (host only)
 // ---------------------------------------------------------------------------
 
-inline void encode_block(const float* x, int b, const float cb[CODEBOOK], uint8_t* out) {
+inline void encode_block(const float* x, int b, const float cb[CODEBOOK], uint8_t* out, bool unbiased = false) {
     const int cbn = code_bytes(b);
 
     float mu[D];
@@ -433,6 +454,10 @@ inline void encode_block(const float* x, int b, const float cb[CODEBOOK], uint8_
             }
         }
         if (sc == 0) std::memset(code, 0, static_cast<size_t>(cbn));
+        else if (unbiased) {   // measurements: the codes stay, the scale they are read back with changes
+            const uint16_t fair = to_bf16(unbiased_scale(e, code, cb, b));
+            if (fair != 0) sc = fair;
+        }
         std::memcpy(scales + static_cast<size_t>(t) * 2u, &sc, 2);
 
         const float a = from_bf16(sc);

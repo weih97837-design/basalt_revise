@@ -42,11 +42,15 @@ Scratch scratch_of(void* base, int format, int heads, int n) {
             (int32_t*) (p + xb + ob)};
 }
 
+bool g_unbiased_k = false, g_unbiased_v = false;   // kv_seal_set_unbiased
+
 void encode(const Scratch& sc, int format, int n_blocks, const float* cb, void* stream, const int32_t* gate = nullptr,
             int per_gate = 1) {
     // the rows in the ring are rotated already (no signs here)
-    seal_encode_blocks(sc.x_k, n_blocks, seal::key_bits(format), cb, nullptr, sc.out_k, stream, gate, per_gate);
-    seal_encode_blocks(sc.x_v, n_blocks, seal::value_bits(format), cb, nullptr, sc.out_v, stream, gate, per_gate);
+    seal_encode_blocks(sc.x_k, n_blocks, seal::key_bits(format), cb, nullptr, sc.out_k, stream, gate, per_gate,
+                       g_unbiased_k);
+    seal_encode_blocks(sc.x_v, n_blocks, seal::value_bits(format), cb, nullptr, sc.out_v, stream, gate, per_gate,
+                       g_unbiased_v);
 }
 
 // Thread tid's share of cells [first, first + 16) of one sequence into its key and value rows x[head][cell][d].
@@ -174,6 +178,10 @@ std::string g_layers, g_capture;
 }  // namespace
 
 void kv_seal_set_unsealed(bool unsealed) { g_unsealed = unsealed; }
+void kv_seal_set_unbiased(bool keys, bool values) {
+    g_unbiased_k = keys;
+    g_unbiased_v = values;
+}
 void kv_seal_set_layers(const std::string& layers) { g_layers = layers; }
 const std::string& kv_seal_layers() { return g_layers; }
 void kv_seal_set_capture(const std::string& path) { g_capture = path; }
