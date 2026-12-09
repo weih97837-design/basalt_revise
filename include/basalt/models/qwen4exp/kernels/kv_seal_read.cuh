@@ -44,7 +44,7 @@ __device__ __forceinline__ void seal_load(const QsaAttnPools& p, bool value, lon
     const float a = seal::from_bf16(__ldg(reinterpret_cast<const uint16_t*>(scales) + t));
     // one 16-byte load: the means' scale, then the block's seal::PATCHES patches (a record is 16-byte aligned)
     const uint4 tail = __ldg(reinterpret_cast<const uint4*>(mean + seal::D / 2));
-    const uint32_t tw[4] = {tail.x, tail.y, tail.z, tail.w};
+    [[maybe_unused]] const uint32_t tw[4] = {tail.x, tail.y, tail.z, tail.w};
     const float m = seal::from_bf16(static_cast<uint16_t>(tail.x & 0xFFFFu));
     if constexpr (N == 8) {
         // The eight windows span at most 7 * 4 + 10 = 38 bits from an offset of at most 24: two code words, read once.
@@ -61,10 +61,12 @@ __device__ __forceinline__ void seal_load(const QsaAttnPools& p, bool value, lon
             out[k] = a * __ldg(p.seal_codebook + w) + m * (float) (u - 8);
         }
         const int group = (t * seal::D + d0) >> 3;
+        if constexpr (seal::PATCHING) {
 #pragma unroll
-        for (int j = 1; j <= seal::PATCHES; ++j) {
-            const uint32_t h = (tw[j >> 1] >> ((j & 1) * 16)) & 0xFFFFu;
-            if ((seal::patch_index(h) >> 3) == group) out[h & 7u] += seal::patch_value(h, a);
+            for (int j = 1; j <= seal::PATCHES; ++j) {
+                const uint32_t h = (tw[j >> 1] >> ((j & 1) * 16)) & 0xFFFFu;
+                if ((seal::patch_index(h) >> 3) == group) out[h & 7u] += seal::patch_value(h, a);
+            }
         }
     } else {
 #pragma unroll
@@ -76,11 +78,13 @@ __device__ __forceinline__ void seal_load(const QsaAttnPools& p, bool value, lon
             out[k] = a * __ldg(p.seal_codebook + w) + m * (float) (u - 8);
         }
         const int first = t * seal::D + d0;
+        if constexpr (seal::PATCHING) {
 #pragma unroll
-        for (int j = 1; j <= seal::PATCHES; ++j) {
-            const uint32_t h = (tw[j >> 1] >> ((j & 1) * 16)) & 0xFFFFu;
-            const int k = seal::patch_index(h) - first;
-            if (k >= 0 && k < N) out[k] += seal::patch_value(h, a);
+            for (int j = 1; j <= seal::PATCHES; ++j) {
+                const uint32_t h = (tw[j >> 1] >> ((j & 1) * 16)) & 0xFFFFu;
+                const int k = seal::patch_index(h) - first;
+                if (k >= 0 && k < N) out[k] += seal::patch_value(h, a);
+            }
         }
     }
 }

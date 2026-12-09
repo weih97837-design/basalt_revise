@@ -33,6 +33,8 @@ const std::string& kv_seal_layers();
 bool kv_seal_parse_layers(const std::string& spec, std::vector<int>& out);
 /// unbiased - the keys' or values' token scales are stored as seal::unbiased_scale (the same format and decoder);
 void kv_seal_set_unbiased(bool keys, bool values);
+bool kv_seal_unbiased_keys();
+bool kv_seal_unbiased_values();
 /// capture - the prompt path appends its K, V and a sample of its queries to this file (prefill/qsa.cpp).
 void kv_seal_set_capture(const std::string& path);
 const std::string& kv_seal_capture();

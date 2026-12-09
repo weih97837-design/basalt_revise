@@ -28,6 +28,9 @@ SEAL_HD constexpr int code_bytes(int b) { return D * b / 8; }
 constexpr int PATCHES = 7;
 constexpr int PATCH_AT = D / 2 + 2;   // in the record
 constexpr float PATCH_STEP = 0.25f;
+// v0.8.4 writes no patches (they changed nothing a run could measure and cost the decoder a loop): the bytes stay zero as
+// they were in v0.8.2, and the readers skip them.  The code and the format stay for a later version.
+constexpr bool PATCHING = false;
 
 // A rounded product and difference: the device compiler must not fuse them, the host codec rounds twice.
 SEAL_HD float mul_rn(float a, float b) {
@@ -77,7 +80,7 @@ SEAL_HD constexpr float scale_gain(int b) { return b == 2 ? 1.04f : 1.12f; }
 // The encoder codes a token once with each of these on top of scale_gain and keeps the scale with the smallest coding
 // error: on real K/V that is 2% less error for keys and 1% for values than the first alone (the best factor varies
 // by token, so no single constant gets it).  It costs the encoder SCALE_TRIES searches.  The first is 1: a tie keeps it.
-constexpr int SCALE_TRIES = 3;
+constexpr int SCALE_TRIES = 1;
 SEAL_HD constexpr float scale_try(int i) { return i == 0 ? 1.0f : i == 1 ? 0.95f : 1.05f; }
 
 SEAL_HD constexpr int block_bytes(int b) {
@@ -414,7 +417,7 @@ inline void encode_block(const float* x, int b, const float cb[CODEBOOK], uint8_
     uint8_t* rec = scales + static_cast<size_t>(BLOCK) * 2u;
 
     // the PATCHES values whose patch removes the most error, largest first, equal ones in index order
-    float patch_gain[PATCHES] = {};
+    [[maybe_unused]] float patch_gain[PATCHES] = {};
     uint16_t patch_word[PATCHES] = {};
 
     for (int t = 0; t < BLOCK; ++t) {
@@ -460,22 +463,24 @@ inline void encode_block(const float* x, int b, const float cb[CODEBOOK], uint8_
         }
         std::memcpy(scales + static_cast<size_t>(t) * 2u, &sc, 2);
 
-        const float a = from_bf16(sc);
-        if (a == 0.0f) continue;
-        const float step = a * PATCH_STEP;
-        for (int d = 0; d < D; ++d) {
-            const float diff = sub_rn(e[d], mul_rn(a, cb[window(code, d, b)]));
-            float gain = 0.0f;
-            const int q = patch_delta(diff, step, gain);
-            int at = PATCHES;
-            while (at > 0 && gain > patch_gain[at - 1]) --at;
-            if (at == PATCHES) continue;
-            for (int j = PATCHES - 1; j > at; --j) {
-                patch_gain[j] = patch_gain[j - 1];
-                patch_word[j] = patch_word[j - 1];
+        if constexpr (PATCHING) {
+            const float a = from_bf16(sc);
+            if (a == 0.0f) continue;
+            const float step = a * PATCH_STEP;
+            for (int d = 0; d < D; ++d) {
+                const float diff = sub_rn(e[d], mul_rn(a, cb[window(code, d, b)]));
+                float gain = 0.0f;
+                const int q = patch_delta(diff, step, gain);
+                int at = PATCHES;
+                while (at > 0 && gain > patch_gain[at - 1]) --at;
+                if (at == PATCHES) continue;
+                for (int j = PATCHES - 1; j > at; --j) {
+                    patch_gain[j] = patch_gain[j - 1];
+                    patch_word[j] = patch_word[j - 1];
+                }
+                patch_gain[at] = gain;
+                patch_word[at] = static_cast<uint16_t>((t * D + d) | ((q & 15) << 12));
             }
-            patch_gain[at] = gain;
-            patch_word[at] = static_cast<uint16_t>((t * D + d) | ((q & 15) << 12));
         }
     }
 

@@ -219,6 +219,10 @@ static void test_encode_cost() {
 // The record's patches: they change PATCHES values at most, they lower the error, and a block with the bytes zero
 // (an earlier version's) decodes without them.
 static void test_patches() {
+  if (!PATCHING) {
+    std::printf("patches: off in this version (the encoder writes none)\n");
+    return;
+  }
   float cb[CODEBOOK];
   build_codebook(cb);
   std::mt19937 rng(91u);

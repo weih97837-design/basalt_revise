@@ -25,7 +25,7 @@ namespace basalt::kernels {
 namespace {
 
 int g_tries = seal::SCALE_TRIES;   // seal_set_encoder
-bool g_patches = true;
+bool g_patches = seal::PATCHING;
 
 constexpr int SEAL_D = 256;
 constexpr int SEAL_BLOCK = 16;
@@ -568,7 +568,7 @@ void seal_encode_blocks(const float* x, int n_blocks, int b, const float* cb,
 
 void seal_set_encoder(int tries, bool patches) {
     g_tries = tries < 1 ? 1 : tries > seal::SCALE_TRIES ? seal::SCALE_TRIES : tries;
-    g_patches = patches;
+    g_patches = patches && seal::PATCHING;
 }
 
 void seal_decode_blocks(const uint8_t* in, int n_blocks, int b, const float* cb,

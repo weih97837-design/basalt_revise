@@ -260,8 +260,13 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
         const char* tries = cli::kv_test_build() ? std::getenv("BASALT_QUARK_TRIES") : nullptr;
         const char* patches = cli::kv_test_build() ? std::getenv("BASALT_QUARK_PATCHES") : nullptr;
         if (tries != nullptr || patches != nullptr) {
+            // v0.8.4's encoder has one scale try and writes no patches (seal_codec.hpp): only that is accepted
             const int n = tries != nullptr ? std::atoi(tries) : basalt::kernels::seal::SCALE_TRIES;
-            const bool on = patches == nullptr || std::string(patches) != "0";
+            const bool on = patches != nullptr && std::string(patches) != "0";
+            if (n != basalt::kernels::seal::SCALE_TRIES || (on && !basalt::kernels::seal::PATCHING)) {
+                basalt::log::error("basalt generate", "BASALT_QUARK_TRIES is 1 and BASALT_QUARK_PATCHES 0 in this version");
+                return 2;
+            }
             basalt::kernels::seal_set_encoder(n, on);
             basalt::log::warn("basalt generate", "measurement mode: QuarkKV's encoder with %d scale tries, patches %s",
                               n, on ? "on" : "off");
@@ -274,12 +279,13 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
         const char* unbiased = cli::kv_test_build() ? std::getenv("BASALT_QUARK_UNBIASED") : nullptr;
         if (unbiased != nullptr && *unbiased != '\0') {
             const std::string which = unbiased;
-            if (which != "k" && which != "v" && which != "kv") {
-                basalt::log::error("basalt generate", "BASALT_QUARK_UNBIASED is k, v or kv (got %s)", unbiased);
+            if (which != "k" && which != "v" && which != "kv" && which != "none" && which != "0") {
+                basalt::log::error("basalt generate", "BASALT_QUARK_UNBIASED is k, v, kv or none (got %s)", unbiased);
                 return 2;
             }
-            basalt::kernels::kv_seal_set_unbiased(which != "v", which != "k");
-            basalt::log::warn("basalt generate", "measurement mode: QuarkKV's scales unbiased for %s", unbiased);
+            const bool none = which == "none" || which == "0";
+            basalt::kernels::kv_seal_set_unbiased(!none && which != "v", !none && which != "k");   // default: both
+            basalt::log::warn("basalt generate", "measurement mode: QuarkKV's token scales unbiased for %s", unbiased);
         }
         const char* layers = cli::kv_test_build() ? std::getenv("BASALT_QUARK_LAYERS") : nullptr;
         if (layers != nullptr && *layers != '\0') {

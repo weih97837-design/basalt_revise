@@ -42,7 +42,7 @@ Scratch scratch_of(void* base, int format, int heads, int n) {
             (int32_t*) (p + xb + ob)};
 }
 
-bool g_unbiased_k = false, g_unbiased_v = false;   // kv_seal_set_unbiased
+bool g_unbiased_k = true, g_unbiased_v = true;   // kv_seal_set_unbiased (v0.8.4: on)
 
 void encode(const Scratch& sc, int format, int n_blocks, const float* cb, void* stream, const int32_t* gate = nullptr,
             int per_gate = 1) {
@@ -182,6 +182,8 @@ void kv_seal_set_unbiased(bool keys, bool values) {
     g_unbiased_k = keys;
     g_unbiased_v = values;
 }
+bool kv_seal_unbiased_keys() { return g_unbiased_k; }
+bool kv_seal_unbiased_values() { return g_unbiased_v; }
 void kv_seal_set_layers(const std::string& layers) { g_layers = layers; }
 const std::string& kv_seal_layers() { return g_layers; }
 void kv_seal_set_capture(const std::string& path) { g_capture = path; }
