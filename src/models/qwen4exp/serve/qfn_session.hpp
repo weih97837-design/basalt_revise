@@ -4,6 +4,8 @@
 
 #include "qfn_engine.hpp"
 
+#include "basalt/models/qwen4exp/kernels/kv_seal.hpp"
+
 #include <limits>
 
 namespace basalt::models::qwen4exp::serve {
@@ -72,8 +74,12 @@ public:
     std::string disk_identity_words() const override {   // sealed K/V of other widths or signs is other K/V
         const int f = basalt::core::qsa_kv_quark();
         if (f == 0) return {};
+        const std::string& layers = basalt::kernels::kv_seal_layers();   // measurements: each layer's own width
         return "kv quarkkv k" + std::to_string(f >> 4) + "v" + std::to_string(f & 15) + " key_signs " +
-               (basalt::core::qsa_kv_key_signs() ? "2" : "0");   // (v0.8.2-pre2 wrote "1" on cells without them)
+               (basalt::core::qsa_kv_key_signs() ? "2" : "0") +   // (v0.8.2-pre2 wrote "1" on cells without them)
+               (basalt::kernels::kv_seal_unbiased_keys() ? " unbiased_k" : "") +   // v0.8.4: the token scales' fit
+               (basalt::kernels::kv_seal_unbiased_values() ? " unbiased_v" : "") +
+               (layers.empty() ? std::string() : " layers " + layers);
     }
     basalt::model::Result set_history(const int32_t* tokens, int64_t n) override;
 

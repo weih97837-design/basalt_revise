@@ -202,11 +202,12 @@ int main() {
     bool ok = true;
     const int bs[3] = {2, 3, 4};
 
-    for (int bi = 0; bi < 3; ++bi) {
-        const int b = bs[bi];
+    for (int bi = 0; bi < 6; ++bi) {   // each width with the encoder's scale, then with the unbiased one
+        const int b = bs[bi % 3];
+        const bool unbiased = bi >= 3;
         const int cbn = sealref::code_bytes(b);
         const int bb = sealref::block_bytes(b);
-        std::printf("\n=== b = %d  (code_bytes=%d, block_bytes=%d) ===\n", b, cbn, bb);
+        std::printf("\n=== b = %d  (code_bytes=%d, block_bytes=%d)%s ===\n", b, cbn, bb, unbiased ? ", unbiased" : "");
 
         // ---- host reference path -----------------------------------------
         std::vector<uint8_t> h_enc(static_cast<size_t>(kTestBlocks) * bb);
@@ -223,7 +224,7 @@ int main() {
                 sealref::rotate(dst, signs);
             }
             sealref::encode_block(rot.data(), b, cb,
-                                  h_enc.data() + static_cast<size_t>(t) * bb);
+                                  h_enc.data() + static_cast<size_t>(t) * bb, unbiased);
             sealref::decode_block(h_enc.data() + static_cast<size_t>(t) * bb, b, cb,
                                   dec.data());
             for (int r = 0; r < kRows; ++r)
@@ -243,7 +244,7 @@ int main() {
         SEAL_CUDA_CHECK(cudaMemcpyAsync(d_x, x.data(), sizeof(float) * test_floats,
                                         cudaMemcpyHostToDevice, stream));
         seal_encode_blocks(d_x, kTestBlocks, b, d_cb, d_signs, d_enc,
-                           reinterpret_cast<void*>(stream));
+                           reinterpret_cast<void*>(stream), nullptr, 1, unbiased);
         SEAL_CUDA_CHECK(cudaGetLastError());
         seal_decode_blocks(d_enc, kTestBlocks, b, d_cb, d_signs, d_dec,
                            reinterpret_cast<void*>(stream));

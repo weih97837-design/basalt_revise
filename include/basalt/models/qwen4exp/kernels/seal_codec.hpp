@@ -21,11 +21,67 @@ constexpr int RECORD_BYTES = 144;
 
 SEAL_HD constexpr int code_bytes(int b) { return D * b / 8; }
 
+// The 14 record bytes after the block mean (D / 2 bytes of 4-bit means, then their BF16 scale) patch the block's worst
+// values: PATCHES halfwords, each a value's index in the block (token * D + dimension, the low 12 bits) and above it a
+// signed 4-bit delta in steps of PATCH_STEP times that token's scale.  A delta of 0 changes nothing, so a block with the
+// bytes zero (an earlier version's) decodes as it did.  On real K/V: about 2.5% less error for keys and values.
+constexpr int PATCHES = 7;
+constexpr int PATCH_AT = D / 2 + 2;   // in the record
+constexpr float PATCH_STEP = 0.25f;
+// v0.8.4 writes no patches (they changed nothing a run could measure and cost the decoder a loop): the bytes stay zero as
+// they were in v0.8.2, and the readers skip them.  The code and the format stay for a later version.
+constexpr bool PATCHING = false;
+
+// A rounded product and difference: the device compiler must not fuse them, the host codec rounds twice.
+SEAL_HD float mul_rn(float a, float b) {
+#ifdef __CUDA_ARCH__
+    return __fmul_rn(a, b);
+#else
+    return a * b;
+#endif
+}
+SEAL_HD float sub_rn(float a, float b) {
+#ifdef __CUDA_ARCH__
+    return __fadd_rn(a, -b);
+#else
+    return a - b;
+#endif
+}
+
+SEAL_HD float add_rn(float a, float b) {
+#ifdef __CUDA_ARCH__
+    return __fadd_rn(a, b);
+#else
+    return a + b;
+#endif
+}
+
+// The delta that corrects a value whose error is `diff`, with steps of `step`, and the squared error it removes.
+SEAL_HD int patch_delta(float diff, float step, float& gain) {
+    float r = rintf(diff / step);
+    r = r < -8.0f ? -8.0f : r > 7.0f ? 7.0f : r;
+    const float rest = sub_rn(diff, mul_rn(r, step));
+    gain = sub_rn(mul_rn(diff, diff), mul_rn(rest, rest));
+    return static_cast<int>(r);
+}
+SEAL_HD int patch_index(uint32_t word) { return static_cast<int>(word & 0xFFFu); }
+SEAL_HD float patch_value(uint32_t word, float scale) {
+    int q = static_cast<int>((word >> 12) & 15u);
+    if (q >= 8) q -= 16;
+    return scale * PATCH_STEP * static_cast<float>(q);
+}
+
 // A token's stored scale is scale_gain(b) * rho / 2, where rho is the row's RMS: coding the row a little below the
 // codebook's own level (std 2) trades some overload error for less granular error. On Gaussian rows this lowers the
 // MSE by about 6% at 4 bits (3.79 -> 3.84 effective bits) and 5% at 3; 2 bits is flat. The decoder reads only the
 // stored scale, so blocks sealed with any gain decode alike.
 SEAL_HD constexpr float scale_gain(int b) { return b == 2 ? 1.04f : 1.12f; }
+
+// The encoder codes a token once with each of these on top of scale_gain and keeps the scale with the smallest coding
+// error: on real K/V that is 2% less error for keys and 1% for values than the first alone (the best factor varies
+// by token, so no single constant gets it).  It costs the encoder SCALE_TRIES searches.  The first is 1: a tie keeps it.
+constexpr int SCALE_TRIES = 1;
+SEAL_HD constexpr float scale_try(int i) { return i == 0 ? 1.0f : i == 1 ? 0.95f : 1.05f; }
 
 SEAL_HD constexpr int block_bytes(int b) {
     return BLOCK * code_bytes(b) + BLOCK * 2 + RECORD_BYTES;
@@ -242,6 +298,19 @@ SEAL_HD uint32_t window(const uint8_t* code, int d, int b) {
     return w;
 }
 
+// The scale that leaves a token's residual `e` unbiased under its codewords c: <e, e> / <e, c>.  The scale the search
+// codes with is near the least-error one, whose reconstruction is shrunk (<e, a c> < <e, e>: about 1% for keys and 4%
+// for values on real K/V), while the cells that are never coded are not.  0 when the codewords carry nothing of e.
+SEAL_HD float unbiased_scale(const float* e, const uint8_t* code, const float* cb, int b) {
+    float ee = 0.0f, ec = 0.0f;
+    for (int d = 0; d < D; ++d) {
+        const float c = cb[window(code, d, b)];
+        ee = add_rn(ee, mul_rn(e[d], e[d]));
+        ec = add_rn(ec, mul_rn(e[d], c));
+    }
+    return ec > 0.0f ? ee / ec : 0.0f;
+}
+
 // ---------------------------------------------------------------------------
 // Encoder (host only)
 // ---------------------------------------------------------------------------
@@ -250,7 +319,7 @@ SEAL_HD uint32_t window(const uint8_t* code, int d, int b) {
 // then a second one over the D values starts and ends in that state, so every window decodes as it was costed.
 constexpr int PAD = 16;
 
-inline void encode_row(const float z[D], int b, const float cb[CODEBOOK], uint8_t* code) {
+inline float encode_row(const float z[D], int b, const float cb[CODEBOOK], uint8_t* code) {
     const int SH = L - b;
     const int S = 1 << SH;
     const int NA = 1 << b;
@@ -298,13 +367,14 @@ inline void encode_row(const float z[D], int b, const float cb[CODEBOOK], uint8_
         }
         st = bp[static_cast<size_t>(t) * S + st];
     }
+    return cur[static_cast<size_t>(seam)];   // the squared error of the path taken, in z's units
 }
 
 // ---------------------------------------------------------------------------
 // Block codec (host only)
 // ---------------------------------------------------------------------------
 
-inline void encode_block(const float* x, int b, const float cb[CODEBOOK], uint8_t* out) {
+inline void encode_block(const float* x, int b, const float cb[CODEBOOK], uint8_t* out, bool unbiased = false) {
     const int cbn = code_bytes(b);
 
     float mu[D];
@@ -346,6 +416,10 @@ inline void encode_block(const float* x, int b, const float cb[CODEBOOK], uint8_
     uint8_t* scales = out + static_cast<size_t>(BLOCK) * static_cast<size_t>(cbn);
     uint8_t* rec = scales + static_cast<size_t>(BLOCK) * 2u;
 
+    // the PATCHES values whose patch removes the most error, largest first, equal ones in index order
+    [[maybe_unused]] float patch_gain[PATCHES] = {};
+    uint16_t patch_word[PATCHES] = {};
+
     for (int t = 0; t < BLOCK; ++t) {
         const float* xr = x + static_cast<size_t>(t) * static_cast<size_t>(D);
         float e[D];
@@ -365,17 +439,48 @@ inline void encode_block(const float* x, int b, const float cb[CODEBOOK], uint8_
         float rho = std::sqrt(var);
         if (!(rho > 1e-12f)) rho = 1e-12f;
 
-        const uint16_t sc = to_bf16(rho * (scale_gain(b) * 0.5f));
-        const float a = from_bf16(sc);
-        std::memcpy(scales + static_cast<size_t>(t) * 2u, &sc, 2);
-
         uint8_t* code = codes + static_cast<size_t>(t) * static_cast<size_t>(cbn);
-        if (a == 0.0f) {
-            std::memset(code, 0, static_cast<size_t>(cbn));
-        } else {
+        std::vector<uint8_t> trial(static_cast<size_t>(cbn));
+        uint16_t sc = 0;
+        float best = 0.0f;
+        for (int k = 0; k < SCALE_TRIES; ++k) {
+            const uint16_t s = to_bf16(rho * (scale_gain(b) * 0.5f * scale_try(k)));
+            const float a = from_bf16(s);
+            if (a == 0.0f) break;
             float z[D];
             for (int d = 0; d < D; ++d) z[d] = e[d] / a;
-            encode_row(z, b, cb, code);
+            const float err = (a * a) * encode_row(z, b, cb, trial.data());
+            if (k == 0 || err < best) {
+                best = err;
+                sc = s;
+                std::memcpy(code, trial.data(), static_cast<size_t>(cbn));
+            }
+        }
+        if (sc == 0) std::memset(code, 0, static_cast<size_t>(cbn));
+        else if (unbiased) {   // measurements: the codes stay, the scale they are read back with changes
+            const uint16_t fair = to_bf16(unbiased_scale(e, code, cb, b));
+            if (fair != 0) sc = fair;
+        }
+        std::memcpy(scales + static_cast<size_t>(t) * 2u, &sc, 2);
+
+        if constexpr (PATCHING) {
+            const float a = from_bf16(sc);
+            if (a == 0.0f) continue;
+            const float step = a * PATCH_STEP;
+            for (int d = 0; d < D; ++d) {
+                const float diff = sub_rn(e[d], mul_rn(a, cb[window(code, d, b)]));
+                float gain = 0.0f;
+                const int q = patch_delta(diff, step, gain);
+                int at = PATCHES;
+                while (at > 0 && gain > patch_gain[at - 1]) --at;
+                if (at == PATCHES) continue;
+                for (int j = PATCHES - 1; j > at; --j) {
+                    patch_gain[j] = patch_gain[j - 1];
+                    patch_word[j] = patch_word[j - 1];
+                }
+                patch_gain[at] = gain;
+                patch_word[at] = static_cast<uint16_t>((t * D + d) | ((q & 15) << 12));
+            }
         }
     }
 
@@ -384,6 +489,7 @@ inline void encode_block(const float* x, int b, const float cb[CODEBOOK], uint8_
         rec[d >> 1] = static_cast<uint8_t>((static_cast<uint8_t>(u[d]) & 0xFu) |
                                            ((static_cast<uint8_t>(u[d + 1]) & 0xFu) << 4));
     std::memcpy(rec + (D / 2), &msc, 2);
+    std::memcpy(rec + PATCH_AT, patch_word, sizeof(patch_word));
 }
 
 inline void decode_block(const uint8_t* in, int b, const float cb[CODEBOOK], float* out) {
@@ -412,6 +518,15 @@ inline void decode_block(const uint8_t* in, int b, const float cb[CODEBOOK], flo
         for (int d = 0; d < D; ++d)
             orow[d] = a * cb[window(code, d, b)] + muhat[d];
     }
+
+    for (int j = 0; j < PATCHES; ++j) {
+        uint16_t word, sc;
+        std::memcpy(&word, rec + PATCH_AT + 2 * j, 2);
+        const int i = patch_index(word);
+        std::memcpy(&sc, in + static_cast<size_t>(BLOCK) * static_cast<size_t>(cbn) +
+                                  static_cast<size_t>(i / D) * 2u, 2);
+        out[i] += patch_value(word, from_bf16(sc));
+    }
 }
 
 SEAL_HD float decode_value(const uint8_t* block, int b, const float* cb, int row, int d) {
@@ -433,7 +548,13 @@ SEAL_HD float decode_value(const uint8_t* block, int b, const float* cb, int row
                                  static_cast<size_t>(row) * 2u, 2);
     const float a = from_bf16(sc);
 
-    return a * cb[window(code, d, b)] + muhat;
+    float v = a * cb[window(code, d, b)] + muhat;
+    for (int j = 0; j < PATCHES; ++j) {
+        uint16_t word;
+        memcpy(&word, rec + PATCH_AT + 2 * j, 2);
+        if (patch_index(word) == row * D + d) v += patch_value(word, a);
+    }
+    return v;
 }
 
 }  // namespace basalt::kernels::seal

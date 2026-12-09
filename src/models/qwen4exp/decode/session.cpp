@@ -7,6 +7,8 @@
 #include <algorithm>
 
 #include "basalt/models/qwen4exp/kernels/qsa.hpp"
+#include "basalt/models/qwen4exp/kernels/kv_seal.hpp"
+#include "basalt/log.hpp"
 #include "basalt/kernels/elementwise.hpp"
 #include "basalt/kernels/quantize_act.hpp"
 #include "basalt/models/qwen4exp/kernels/s2_expert_grouped.hpp"
@@ -38,6 +40,27 @@ uint64_t align_up(uint64_t n, uint64_t a) { return (n + a - 1) / a * a; }
 uint64_t gdn_state_floats(const ModelGeometry& g) {
     return (uint64_t) g.ssm_state_size * g.ssm_v_heads * g.ssm_state_size +
            (uint64_t) g.ssm_conv_channels * (g.ssm_d_conv - 1);
+}
+
+// a test build's BASALT_QUARK_LAYERS (kv_seal.hpp): each sealed layer's own key width, or never sealing it.  The states
+// are sized for the widest (st.quark); only what codes and reads the layer follows host.quark.
+bool layer_formats(QsaState* states, int64_t ord0, int64_t n, int64_t n_layers) {
+    const std::string& spec = basalt::kernels::kv_seal_layers();
+    if (spec.empty()) return true;
+    std::vector<int> formats;
+    if (!basalt::kernels::kv_seal_parse_layers(spec, formats) || (int64_t) formats.size() != n_layers) {
+        basalt::log::error("basalt", "BASALT_QUARK_LAYERS (%s) is not an entry for each of the model's %d attention layers",
+                           spec.c_str(), (int) n_layers);
+        return false;
+    }
+    for (int64_t i = ord0; i < ord0 + n; ++i) {
+        QsaState& st = states[i];
+        if (st.quark == 0) continue;
+        const int f = formats[(size_t) i];
+        if (f < 0) st.host.hold = 1;
+        else st.host.quark = (f >> 4) << 4 | ((f & 15) != 0 ? (f & 15) : (st.quark & 15));
+    }
+    return true;
 }
 
 }  // namespace
@@ -123,6 +146,12 @@ uint64_t session_init(const ModelGeometry& g, int64_t max_cells, int64_t k, void
         }
     qsa_set_kv_group(nullptr);
     if (group.arena != nullptr) { s.kv_group = group.arena; s.kv_extra.push_back(group.arena); }
+    if (!layer_formats(s.qsa_states, s.qsa_ord0, s.qsa_alloc, g.n_qsa_layers())) {
+        session_release(s);
+        delete[] s.qsa_states;
+        s.qsa_states = nullptr;
+        return 0;
+    }
     qsa_buffers_init(g, max_cells, s.qsa_buf_arena, s.qsa_bufs);
 
     s.moe_arena = take(moe_buffers_bytes(g, k));
@@ -191,6 +220,12 @@ uint64_t slot_state_init(const ModelGeometry& g, int64_t max_cells, int64_t k, v
         }
     qsa_set_kv_group(nullptr);
     if (group.arena != nullptr) { s.kv_group = group.arena; s.kv_extra.push_back(group.arena); }
+    if (!layer_formats(s.qsa_states, s.qsa_ord0, s.qsa_alloc, g.n_qsa_layers())) {
+        session_release(s);
+        delete[] s.qsa_states;
+        s.qsa_states = nullptr;
+        return 0;
+    }
     s.ple_hist = (float*) take(ple_hist_bytes());
     return used;
 }

@@ -196,6 +196,91 @@ static void test_block_mse() {
   }
 }
 
+// The scale tries are compared by what encode_row returns: the squared error of the codes it wrote.
+static void test_encode_cost() {
+  float cb[CODEBOOK];
+  build_codebook(cb);
+  std::mt19937 rng(77u);
+  std::normal_distribution<float> nd(0.0f, 2.0f);
+  for (int b = 2; b <= 4; ++b) {
+    float z[D];
+    for (float& v : z) v = nd(rng);
+    std::vector<uint8_t> code(code_bytes(b));
+    const double cost = encode_row(z, b, cb, code.data());
+    double err = 0.0;
+    for (int d = 0; d < D; ++d) {
+      const double e = double(z[d]) - cb[window(code.data(), d, b)];
+      err += e * e;
+    }
+    CHECK(std::fabs(cost - err) < 1e-3 * err, "encode_row returns the squared error of its path");
+  }
+}
+
+// The record's patches: they change PATCHES values at most, they lower the error, and a block with the bytes zero
+// (an earlier version's) decodes without them.
+static void test_patches() {
+  if (!PATCHING) {
+    std::printf("patches: off in this version (the encoder writes none)\n");
+    return;
+  }
+  float cb[CODEBOOK];
+  build_codebook(cb);
+  std::mt19937 rng(91u);
+  std::normal_distribution<float> nd(0.0f, 1.0f);
+  for (int b = 2; b <= 4; ++b) {
+    std::vector<float> x(BLOCK * D), with(BLOCK * D), without(BLOCK * D);
+    for (auto& v : x) v = nd(rng);
+    for (int j = 0; j < PATCHES; ++j) x[(j * 2) * D + 5 + 31 * j] += 7.0f;   // values the codebook cannot reach
+    std::vector<uint8_t> buf(block_bytes(b));
+    encode_block(x.data(), b, cb, buf.data());
+    decode_block(buf.data(), b, cb, with.data());
+    std::vector<uint8_t> zeroed = buf;
+    std::memset(zeroed.data() + BLOCK * code_bytes(b) + BLOCK * 2 + PATCH_AT, 0, 2 * PATCHES);
+    decode_block(zeroed.data(), b, cb, without.data());
+    double e_with = 0.0, e_without = 0.0;
+    int changed = 0;
+    for (int i = 0; i < BLOCK * D; ++i) {
+      e_with += double(x[i] - with[i]) * (x[i] - with[i]);
+      e_without += double(x[i] - without[i]) * (x[i] - without[i]);
+      changed += with[i] != without[i];
+    }
+    std::printf("patches b=%d: %d values changed, squared error %.3f -> %.3f\n", b, changed, e_without, e_with);
+    CHECK(changed >= 1 && changed <= PATCHES, "the patches change PATCHES values at most");
+    CHECK(e_with < e_without, "the patches lower the error");
+  }
+}
+
+// <x, y> / <x, x> of a block's reconstruction y: 1 when it is not shrunk.  The encoder's own scale shrinks it, most at 2
+// bits; the unbiased one does not, and the decoder is the same.
+static void test_unbiased() {
+  float cb[CODEBOOK];
+  build_codebook(cb);
+  std::mt19937 rng(131u);
+  std::normal_distribution<float> nd(0.0f, 1.0f);
+  for (int b = 2; b <= 4; ++b) {
+    double ratio[2];
+    for (int unbiased = 0; unbiased < 2; ++unbiased) {
+      std::mt19937 same(rng);
+      double xy = 0.0, xx = 0.0;
+      for (int n = 0; n < 8; ++n) {
+        std::vector<float> x(BLOCK * D), y(BLOCK * D);
+        for (auto& v : x) v = nd(same);
+        std::vector<uint8_t> buf(block_bytes(b));
+        encode_block(x.data(), b, cb, buf.data(), unbiased != 0);
+        decode_block(buf.data(), b, cb, y.data());
+        for (int i = 0; i < BLOCK * D; ++i) {
+          xy += double(x[i]) * y[i];
+          xx += double(x[i]) * x[i];
+        }
+      }
+      ratio[unbiased] = xy / xx;
+    }
+    std::printf("unbiased b=%d: <x,y>/<x,x> %.4f -> %.4f\n", b, ratio[0], ratio[1]);
+    CHECK(std::fabs(ratio[1] - 1.0) < 0.006, "the unbiased scale leaves no shrinkage");
+    if (b == 2) CHECK(ratio[0] < 0.97, "the encoder's own scale shrinks 2-bit blocks");
+  }
+}
+
 static void test_key_signs() {
   int8_t s[D];
   key_signs(s, 64);
@@ -222,6 +307,9 @@ static void test_quark_format() {
 
 int main() {
   test_quark_format();
+  test_encode_cost();
+  test_patches();
+  test_unbiased();
   test_key_signs();
   test_codebook();
   test_rotation();

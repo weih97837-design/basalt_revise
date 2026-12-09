@@ -10,6 +10,8 @@
 #include "basalt/models/qwen4exp/kernels/qsa.hpp"
 
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace basalt::kernels {
 
@@ -18,6 +20,26 @@ struct QsaSegTable;
 inline constexpr int kKvSealSink = 128;   ///< cells never sealed: the first ones
 inline constexpr int kKvSealRing = 512;   ///< cells of the dense ring
 inline constexpr int kKvSealLag = 208;    ///< a block is sealed once it ends this far behind the head (draft rollback)
+
+/// Measurements only (a test build), all set before the states are built:
+/// unsealed - nothing is sealed, so a run takes QuarkKV's path with nothing lost;
+void kv_seal_set_unsealed(bool unsealed);
+/// layers - one character a QSA layer, its key bits '2' to '4' or '-' for a layer that is never sealed; or an entry a
+/// layer, comma-separated, "K3V2" (both widths) or "-" ("K2V3,K2V3,K3V2,..."). The states are sized for the widest.
+void kv_seal_set_layers(const std::string& layers);
+const std::string& kv_seal_layers();
+/// A layers spec as one entry a layer: -1 for a layer never sealed, else key bits << 4 | value bits (value bits 0 when
+/// the spec leaves them to the run's own). False for a spec that is neither form.
+bool kv_seal_parse_layers(const std::string& spec, std::vector<int>& out);
+/// unbiased - the keys' or values' token scales are stored as seal::unbiased_scale (the same format and decoder);
+void kv_seal_set_unbiased(bool keys, bool values);
+bool kv_seal_unbiased_keys();
+bool kv_seal_unbiased_values();
+/// capture - the prompt path appends its K, V and a sample of its queries to this file (prefill/qsa.cpp).
+void kv_seal_set_capture(const std::string& path);
+const std::string& kv_seal_capture();
+/// Under unsealed or layers the dense ring holds the whole context.
+bool kv_seal_full_ring();
 
 /// Bytes of the store for `max_cells` cells of one layer.
 uint64_t kv_seal_store_bytes(const QsaShapes& s, int format, int64_t max_cells);

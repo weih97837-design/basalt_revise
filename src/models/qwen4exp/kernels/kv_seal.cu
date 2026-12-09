@@ -42,11 +42,15 @@ Scratch scratch_of(void* base, int format, int heads, int n) {
             (int32_t*) (p + xb + ob)};
 }
 
+bool g_unbiased_k = true, g_unbiased_v = true;   // kv_seal_set_unbiased (v0.8.4: on)
+
 void encode(const Scratch& sc, int format, int n_blocks, const float* cb, void* stream, const int32_t* gate = nullptr,
             int per_gate = 1) {
     // the rows in the ring are rotated already (no signs here)
-    seal_encode_blocks(sc.x_k, n_blocks, seal::key_bits(format), cb, nullptr, sc.out_k, stream, gate, per_gate);
-    seal_encode_blocks(sc.x_v, n_blocks, seal::value_bits(format), cb, nullptr, sc.out_v, stream, gate, per_gate);
+    seal_encode_blocks(sc.x_k, n_blocks, seal::key_bits(format), cb, nullptr, sc.out_k, stream, gate, per_gate,
+                       g_unbiased_k);
+    seal_encode_blocks(sc.x_v, n_blocks, seal::value_bits(format), cb, nullptr, sc.out_v, stream, gate, per_gate,
+                       g_unbiased_v);
 }
 
 // Thread tid's share of cells [first, first + 16) of one sequence into its key and value rows x[head][cell][d].
@@ -168,7 +172,49 @@ void step_launch(const QsaSegTable& t, const KvHostPools& host, int n_seg, const
     check("step finish");
 }
 
+bool g_unsealed = false;   // kv_seal_set_unsealed
+std::string g_layers, g_capture;
+
 }  // namespace
+
+void kv_seal_set_unsealed(bool unsealed) { g_unsealed = unsealed; }
+void kv_seal_set_unbiased(bool keys, bool values) {
+    g_unbiased_k = keys;
+    g_unbiased_v = values;
+}
+bool kv_seal_unbiased_keys() { return g_unbiased_k; }
+bool kv_seal_unbiased_values() { return g_unbiased_v; }
+void kv_seal_set_layers(const std::string& layers) { g_layers = layers; }
+const std::string& kv_seal_layers() { return g_layers; }
+void kv_seal_set_capture(const std::string& path) { g_capture = path; }
+const std::string& kv_seal_capture() { return g_capture; }
+bool kv_seal_full_ring() { return g_unsealed || !g_layers.empty(); }
+
+bool kv_seal_parse_layers(const std::string& spec, std::vector<int>& out) {
+    out.clear();
+    const auto width = [](char c) { return c >= '2' && c <= '4' ? c - '0' : 0; };
+    if (spec.find_first_of(",Kk") == std::string::npos) {   // a character a layer
+        for (const char c : spec) {
+            if (c == '-') out.push_back(-1);
+            else if (width(c) != 0) out.push_back(width(c) << 4);
+            else return false;
+        }
+        return !out.empty();
+    }
+    size_t at = 0;
+    while (at <= spec.size()) {
+        size_t end = spec.find(',', at);
+        if (end == std::string::npos) end = spec.size();
+        const std::string e = spec.substr(at, end - at);
+        if (e == "-") out.push_back(-1);
+        else if (e.size() == 4 && (e[0] == 'K' || e[0] == 'k') && (e[2] == 'V' || e[2] == 'v') && width(e[1]) != 0 &&
+                 width(e[3]) != 0)
+            out.push_back(width(e[1]) << 4 | width(e[3]));
+        else return false;
+        at = end + 1;
+    }
+    return !out.empty();
+}
 
 uint64_t kv_seal_store_bytes(const QsaShapes& s, int format, int64_t max_cells) {
     const int64_t blocks = std::max<int64_t>(1, (std::max<int64_t>(0, max_cells - kKvSealSink) + seal::BLOCK - 1) / seal::BLOCK);
@@ -182,12 +228,13 @@ uint64_t kv_seal_scratch_bytes(const QsaShapes& s, int format, int n_seg) {
 }
 
 void kv_seal_step(const KvHostPools& host, const int32_t* step, const QsaShapes& s, void* scratch, void* stream) {
+    if (g_unsealed || host.hold) return;
     step_launch<false>(QsaSegTable{}, host, 1, step, s, scratch, stream);
 }
 
 void kv_seal_step_seg(const QsaSegTable& t, const KvHostPools& any, const int32_t* steps, const QsaShapes& s,
                       void* scratch, void* stream) {
-    if (t.n_seg <= 0) return;
+    if (g_unsealed || any.hold || t.n_seg <= 0) return;
     step_launch<true>(t, any, t.n_seg, steps, s, scratch, stream);
 }
 
@@ -201,6 +248,7 @@ void kv_seal_stage(const KvHostPools& stage, const KvHostPools& host, int64_t n_
 
 void kv_seal_prefill(const KvHostPools& host, const KvHostPools& stage, int64_t n_cells, const QsaShapes& s,
                      void* scratch, uint64_t scratch_bytes, void* stream) {
+    if (g_unsealed || host.hold) return;
     cudaStream_t st = (cudaStream_t) stream;
     int32_t first = 0;
     if (cudaMemcpyAsync(&first, host.sealed, sizeof(first), cudaMemcpyDeviceToHost, st) != cudaSuccess ||
