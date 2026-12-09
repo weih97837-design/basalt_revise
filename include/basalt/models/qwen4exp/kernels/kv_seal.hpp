@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace basalt::kernels {
 
@@ -23,9 +24,13 @@ inline constexpr int kKvSealLag = 208;    ///< a block is sealed once it ends th
 /// Measurements only (a test build), all set before the states are built:
 /// unsealed - nothing is sealed, so a run takes QuarkKV's path with nothing lost;
 void kv_seal_set_unsealed(bool unsealed);
-/// layers - one character a QSA layer, its key bits '2' to '4' or '-' for a layer that is never sealed;
+/// layers - one character a QSA layer, its key bits '2' to '4' or '-' for a layer that is never sealed; or an entry a
+/// layer, comma-separated, "K3V2" (both widths) or "-" ("K2V3,K2V3,K3V2,..."). The states are sized for the widest.
 void kv_seal_set_layers(const std::string& layers);
 const std::string& kv_seal_layers();
+/// A layers spec as one entry a layer: -1 for a layer never sealed, else key bits << 4 | value bits (value bits 0 when
+/// the spec leaves them to the run's own). False for a spec that is neither form.
+bool kv_seal_parse_layers(const std::string& spec, std::vector<int>& out);
 /// unbiased - the keys' or values' token scales are stored as seal::unbiased_scale (the same format and decoder);
 void kv_seal_set_unbiased(bool keys, bool values);
 /// capture - the prompt path appends its K, V and a sample of its queries to this file (prefill/qsa.cpp).

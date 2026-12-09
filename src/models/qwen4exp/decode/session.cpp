@@ -47,16 +47,18 @@ uint64_t gdn_state_floats(const ModelGeometry& g) {
 bool layer_formats(QsaState* states, int64_t ord0, int64_t n, int64_t n_layers) {
     const std::string& spec = basalt::kernels::kv_seal_layers();
     if (spec.empty()) return true;
-    if ((int64_t) spec.size() != n_layers) {
-        basalt::log::error("basalt", "BASALT_QUARK_LAYERS has %d characters, the model %d attention layers",
-                           (int) spec.size(), (int) n_layers);
+    std::vector<int> formats;
+    if (!basalt::kernels::kv_seal_parse_layers(spec, formats) || (int64_t) formats.size() != n_layers) {
+        basalt::log::error("basalt", "BASALT_QUARK_LAYERS (%s) is not an entry for each of the model's %d attention layers",
+                           spec.c_str(), (int) n_layers);
         return false;
     }
     for (int64_t i = ord0; i < ord0 + n; ++i) {
         QsaState& st = states[i];
         if (st.quark == 0) continue;
-        if (spec[(size_t) i] == '-') st.host.hold = 1;
-        else st.host.quark = (spec[(size_t) i] - '0') << 4 | (st.quark & 15);
+        const int f = formats[(size_t) i];
+        if (f < 0) st.host.hold = 1;
+        else st.host.quark = (f >> 4) << 4 | ((f & 15) != 0 ? (f & 15) : (st.quark & 15));
     }
     return true;
 }

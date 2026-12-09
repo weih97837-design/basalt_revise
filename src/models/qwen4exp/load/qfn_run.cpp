@@ -1,6 +1,9 @@
 // The whole start of a Flash-Next engine, in order: its stack frames hold the resources while the server runs.
 #include <cuda_runtime.h>
 
+#include <algorithm>
+#include <vector>
+
 #include "models/qwen4exp/cli/kv_batch.hpp"
 #include "basalt/core/diag.hpp"
 #include "basalt/core/cuda_cc.hpp"
@@ -280,19 +283,24 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
         }
         const char* layers = cli::kv_test_build() ? std::getenv("BASALT_QUARK_LAYERS") : nullptr;
         if (layers != nullptr && *layers != '\0') {
-            int widest = 0;
-            for (const char* c = layers; *c != '\0'; ++c) {
-                if (*c != '-' && (*c < '2' || *c > '4')) {
-                    basalt::log::error("basalt generate",
-                                       "BASALT_QUARK_LAYERS is a character a layer, 2, 3, 4 or - (got %s)", layers);
-                    return 2;
-                }
-                if (*c != '-' && *c - '0' > widest) widest = *c - '0';
+            std::vector<int> formats;
+            if (!basalt::kernels::kv_seal_parse_layers(layers, formats)) {
+                basalt::log::error("basalt generate",
+                                   "BASALT_QUARK_LAYERS is a character a layer (2, 3, 4 or -) or an entry a layer, "
+                                   "comma-separated (K3V2 or -), got %s",
+                                   layers);
+                return 2;
             }
-            if (widest != 0) quark_format = widest << 4 | (quark_format & 15);   // the store holds the widest
+            int widest_k = 0, widest_v = 0;
+            for (const int f : formats) {
+                if (f < 0) continue;
+                widest_k = std::max(widest_k, f >> 4);
+                widest_v = std::max(widest_v, (f & 15) != 0 ? (f & 15) : (quark_format & 15));
+            }
+            if (widest_k != 0) quark_format = widest_k << 4 | widest_v;   // the store holds the widest of each
             basalt::kernels::kv_seal_set_layers(layers);
-            basalt::log::warn("basalt generate", "measurement mode: QuarkKV by layer %s, V %d bit", layers,
-                              quark_format & 15);
+            basalt::log::warn("basalt generate", "measurement mode: QuarkKV by layer %s, store k%dv%d", layers,
+                              quark_format >> 4, quark_format & 15);
         }
         const char* capture = cli::kv_test_build() ? std::getenv("BASALT_QUARK_CAPTURE") : nullptr;
         if (capture != nullptr && *capture != '\0') {
