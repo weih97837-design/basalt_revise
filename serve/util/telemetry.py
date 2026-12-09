@@ -228,6 +228,8 @@ class _CpuRamFallback:
         self.prev = self._times()
 
     def _times(self):
+        if sys.platform == "win32":
+            return _win_times()
         try:
             with open("/proc/stat", encoding="ascii", errors="replace") as fp:
                 f = [int(x) for x in fp.readline().split()[1:]]
@@ -244,6 +246,8 @@ class _CpuRamFallback:
 
     @staticmethod
     def ram():
+        if sys.platform == "win32":
+            return _win_ram()
         try:
             with open("/proc/meminfo", encoding="ascii", errors="replace") as fp:
                 info = dict(line.split(":", 1) for line in fp if ":" in line)
@@ -252,6 +256,41 @@ class _CpuRamFallback:
             return total - avail, total
         except (OSError, KeyError, ValueError, IndexError):
             return None, None
+
+
+def _win_ram():
+    """(used, total) bytes from GlobalMemoryStatusEx, for Windows without psutil; (None, None) if it fails."""
+    try:
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong),
+                        ("avail", ctypes.c_ulonglong), ("page_total", ctypes.c_ulonglong),
+                        ("page_avail", ctypes.c_ulonglong), ("virt_total", ctypes.c_ulonglong),
+                        ("virt_avail", ctypes.c_ulonglong), ("ext", ctypes.c_ulonglong)]
+
+        st = Status()
+        st.length = ctypes.sizeof(Status)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)) or st.total <= 0:
+            return None, None
+        return int(st.total - st.avail), int(st.total)
+    except (AttributeError, OSError, ValueError):
+        return None, None
+
+
+def _win_times():
+    """(idle, total) processor ticks from GetSystemTimes (kernel time includes idle), or None."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        idle, kernel, user = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+        if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+            return None
+        val = lambda f: (f.dwHighDateTime << 32) | f.dwLowDateTime  # noqa: E731
+        return val(idle), val(kernel) + val(user)
+    except (AttributeError, OSError, ValueError):
+        return None
 
 
 # ------------------------------------------------------------------------------------------------ the sampler
