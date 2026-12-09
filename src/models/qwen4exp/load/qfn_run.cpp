@@ -13,6 +13,7 @@
 #include "basalt/kernels/cpu/exl3_cpu.hpp"
 #include "basalt/kernels/exl3_kernels.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
+#include "basalt/models/qwen4exp/kernels/idx_quant.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_seal.hpp"
 #include "basalt/models/qwen4exp/kernels/seal.hpp"
 #include "basalt/models/qwen4exp/kernels/seal_codec.hpp"
@@ -286,6 +287,16 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
             const bool none = which == "none" || which == "0";
             basalt::kernels::kv_seal_set_unbiased(!none && which != "v", !none && which != "k");   // default: both
             basalt::log::warn("basalt generate", "measurement mode: QuarkKV's token scales unbiased for %s", unbiased);
+        }
+        const char* idxq = cli::kv_test_build() ? std::getenv("BASALT_QUARK_IDX") : nullptr;
+        if (idxq != nullptr && *idxq != 0) {
+            const std::string which = idxq;
+            if (which != "fp8" && which != "int8" && which != "none") {
+                basalt::log::error("basalt generate", "BASALT_QUARK_IDX is fp8, int8 or none (got %s)", idxq);
+                return 2;
+            }
+            basalt::kernels::idx_quant_set(which == "fp8" ? 1 : which == "int8" ? 2 : 0);
+            basalt::log::warn("basalt generate", "measurement mode: the indexer's pooled keys rounded through %s", idxq);
         }
         const char* layers = cli::kv_test_build() ? std::getenv("BASALT_QUARK_LAYERS") : nullptr;
         if (layers != nullptr && *layers != '\0') {

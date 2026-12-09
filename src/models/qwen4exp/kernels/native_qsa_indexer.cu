@@ -21,6 +21,7 @@
 #include "basalt/models/qwen4exp/kernels/native_qsa_indexer.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa_seg.hpp"
 #include "basalt/models/qwen4exp/kernels/mrope.hpp"
+#include "basalt/models/qwen4exp/kernels/idx_quant.hpp"
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
 #include <cmath>
@@ -55,6 +56,8 @@ static_assert(kShapeCount == 3, "each shape runs a copy of this file's code belo
 #undef Q4_SHAPE
 // Qwen4-35B-A3B's indexer width is Flash-Next's: it runs that copy
 static_assert(kA3b.idx_dim == kFlash.idx_dim, "the copy kA3bShape dispatches to has its indexer width");
+
+void idx_quant_set_native(int mode) { idx_quant_push(mode); }
 
 // the entry points, to the active shape's copy
 void native_qsa_indexer_warm() { q4_flash::warm(); }   // both copies are this file's

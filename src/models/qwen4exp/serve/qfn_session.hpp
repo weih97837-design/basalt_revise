@@ -4,6 +4,7 @@
 
 #include "qfn_engine.hpp"
 
+#include "basalt/models/qwen4exp/kernels/idx_quant.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_seal.hpp"
 
 #include <limits>
@@ -79,6 +80,7 @@ public:
                (basalt::core::qsa_kv_key_signs() ? "2" : "0") +   // (v0.8.2-pre2 wrote "1" on cells without them)
                (basalt::kernels::kv_seal_unbiased_keys() ? " unbiased_k" : "") +   // v0.8.4: the token scales' fit
                (basalt::kernels::kv_seal_unbiased_values() ? " unbiased_v" : "") +
+               (basalt::kernels::idx_quant_mode() != 0 ? " idxq " + std::to_string(basalt::kernels::idx_quant_mode()) : "") +
                (layers.empty() ? std::string() : " layers " + layers);
     }
     basalt::model::Result set_history(const int32_t* tokens, int64_t n) override;

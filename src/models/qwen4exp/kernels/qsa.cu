@@ -48,6 +48,7 @@
 #include "basalt/models/qwen4exp/kernels/kv_stream.hpp"
 #include "basalt/models/qwen4exp/kernels/rope.hpp"
 #include "basalt/models/qwen4exp/kernels/mrope.hpp"
+#include "basalt/models/qwen4exp/kernels/idx_quant.hpp"
 
 #include <cuda_runtime.h>
 
@@ -799,5 +800,16 @@ void qsa_gate_apply(const float* attn, const float* q_full, const QsaShapes& s, 
     check_launch("qsa_gate_apply");
     if (stream == nullptr) check_sync("qsa_gate_apply");
 }
+
+namespace {
+int g_idx_quant = 0;
+}
+void idx_quant_set(int mode) {
+    g_idx_quant = mode;
+    idx_quant_push(mode);
+    idx_quant_set_native(mode);
+    idx_quant_set_fused(mode);
+}
+int idx_quant_mode() { return g_idx_quant; }
 
 }  // namespace basalt::kernels
