@@ -30,15 +30,16 @@ Both columns are formats of the **KV cache**; the model weights are NVFP4 either
 | VRAM per token of context | 6.4 KB | **4.5 KB** (30% less) |
 | Prompt reading | 19,300 tokens/s | **21,700 tokens/s** (12% faster) |
 | Decoding | **about 5% faster** | |
-| Same next token as with an FP16 KV cache, continuing the text (English / Chinese) | 95.2% / 91.3% | **96.0% / 91.9%** |
-| The same, on passages repeated from far back (English / Chinese) | **99.6%** / 99.0% | 99.2% / **99.3%** |
-| KL divergence from the FP16 KV cache's output, continuing the text (English / Chinese) | 0.021 / 0.032 | **0.020 / 0.030** |
-| The same, on passages repeated from far back (English / Chinese) | **0.0041** / 0.018 | 0.0059 / **0.013** |
+| Same next token as the reference, continuing the text (English / Chinese) | 94.6% / 90.4% | **94.9% / 91.4%** |
+| The same, on passages repeated from far back (English / Chinese) | **99.6% / 99.6%** | 99.5% / 99.5% |
+| KL divergence from the reference, continuing the text (English / Chinese) | 0.024 / 0.037 | **0.023 / 0.035** |
+| The same, on passages repeated from far back (English / Chinese) | **0.0034 / 0.0078** | 0.0046 / 0.011 |
 
-A lower KL divergence is closer to FP16. The accuracy rows are close enough to call the formats on a par: QuarkKV's
-gain is the memory. The engine computes a prompt on other kernels for an FP16 cache than for these two, so part of each
-distance from FP16 is not compression: read the columns against each other. A release offers QuarkKV only; the NVFP4
-column and the FP16 reference were measured with a test build.
+The reference is the engine on QuarkKV's own path with nothing compressed, every key and value in FP16. A lower KL
+divergence is closer to it. About 4,000 positions are scored in each case. The two formats are on a par: neither leads
+by more than these measurements can tell apart, and QuarkKV's gain is the memory. The NVFP4 column also carries
+whatever differs between its kernels and the reference's. A release offers QuarkKV only; the NVFP4 column and the
+reference were measured with a test build.
 
 ## What it does
 
