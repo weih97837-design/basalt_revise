@@ -14,6 +14,7 @@
 #include "basalt/kernels/exl3_kernels.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "basalt/models/qwen4exp/kernels/idx_quant.hpp"
+#include "basalt/models/qwen4exp/kernels/router_top10.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_seal.hpp"
 #include "basalt/models/qwen4exp/kernels/seal.hpp"
 #include "basalt/models/qwen4exp/kernels/seal_codec.hpp"
@@ -508,6 +509,34 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     context.rope_cfg = &rope_cfg;
     context.err = &err;
     context.main_link_gbps = &main_link_gbps;
+    {
+        // a test build's experiment, not in the help: more routed experts a token than the model asks for (model.cpp applies it
+        // after the model's own count is known), and with a lambda the model's own picks keep their weights and the extra
+        // ones come in at lambda (router_top10.hpp).  The prompt path and the single-stream decode honour it; the verify
+        // window refuses it, so run it with speculation off.
+        const char* topk = cli::kv_test_build() ? std::getenv("BASALT_MOE_TOPK") : nullptr;
+        const char* lambda_text = cli::kv_test_build() ? std::getenv("BASALT_MOE_LAMBDA") : nullptr;
+        const bool has_topk = topk != nullptr && *topk != '\0';
+        const bool has_lambda = lambda_text != nullptr && *lambda_text != '\0';
+        if (has_topk || has_lambda) {
+            char* end = nullptr;
+            const long picks = has_topk ? std::strtol(topk, &end, 10) : 0;
+            if (!has_topk || *end != '\0' || picks < 1 || picks > 10) {
+                basalt::log::error("basalt generate", "BASALT_MOE_TOPK is a whole number, 1 to 10 (and BASALT_MOE_LAMBDA needs it)");
+                return 2;
+            }
+            float lambda = -1.0f;
+            if (has_lambda) {
+                const double value = std::strtod(lambda_text, &end);
+                if (*end != '\0' || !(value >= 0.0 && value <= 2.0)) {
+                    basalt::log::error("basalt generate", "BASALT_MOE_LAMBDA is a number from 0 to 2 (got %s)", lambda_text);
+                    return 2;
+                }
+                lambda = (float) value;
+            }
+            basalt::kernels::moe_extra_set((int) picks, 0, lambda);
+        }
+    }
     return basalt::models::qwen4exp::generate::model(context);
 }
 

@@ -7,6 +7,7 @@
 #include "basalt/models/qwen4exp/decode/verify.hpp"
 #include "basalt/core/diag.hpp"
 #include "basalt/models/qwen4exp/decode/native_head.hpp"
+#include "basalt/models/qwen4exp/kernels/router_top10.hpp"
 #include "basalt/core/on_device.hpp"
 #include "basalt/platform/compiler.hpp"
 #include "basalt/kernels/iq_kernels.hpp"
@@ -156,6 +157,10 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     std::string why;
     if (!layer_verify_compatible(why)) {
         err = "verify: " + why + " (the verify window reproduces the default native decode path)";
+        return false;
+    }
+    if (basalt::kernels::moe_extra_k() > 0) {   // BASALT_MOE_TOPK: the verify window's routers are built for the model's own picks
+        err = "verify: BASALT_MOE_TOPK needs speculation off";
         return false;
     }
     if (!basalt::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr) || ss.k != g.n_expert_used || g.ssm_state_size != 128 ||

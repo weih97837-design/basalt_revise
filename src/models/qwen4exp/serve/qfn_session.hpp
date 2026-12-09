@@ -6,6 +6,7 @@
 
 #include "basalt/models/qwen4exp/kernels/idx_quant.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_seal.hpp"
+#include "basalt/models/qwen4exp/kernels/router_top10.hpp"
 
 #include <limits>
 
@@ -73,15 +74,19 @@ public:
     basalt::model::Result copy_cells_from(basalt::model::ModelSession& from, int64_t positions) override;
     int64_t disk_row_cells() const override { return basalt::kernels::qsa_real_shapes().idx_block; }
     std::string disk_identity_words() const override {   // sealed K/V of other widths or signs is other K/V
+        // more routed experts a token (BASALT_MOE_TOPK, a test build) is another model's hidden states: its cells and states are its own
+        const std::string moe = basalt::kernels::moe_extra_k() <= 0 ? std::string()
+            : "moe_topk " + std::to_string(basalt::kernels::moe_extra_k()) +
+              (basalt::kernels::moe_extra_lambda() >= 0.0f ? " lambda " + std::to_string(basalt::kernels::moe_extra_lambda()) : "");
         const int f = basalt::core::qsa_kv_quark();
-        if (f == 0) return {};
+        if (f == 0) return moe;
         const std::string& layers = basalt::kernels::kv_seal_layers();   // measurements: each layer's own width
         return "kv quarkkv k" + std::to_string(f >> 4) + "v" + std::to_string(f & 15) + " key_signs " +
                (basalt::core::qsa_kv_key_signs() ? "2" : "0") +   // (v0.8.2-pre2 wrote "1" on cells without them)
                (basalt::kernels::kv_seal_unbiased_keys() ? " unbiased_k" : "") +   // v0.8.4: the token scales' fit
                (basalt::kernels::kv_seal_unbiased_values() ? " unbiased_v" : "") +
                (basalt::kernels::idx_quant_mode() != 0 ? " idxq " + std::to_string(basalt::kernels::idx_quant_mode()) : "") +
-               (layers.empty() ? std::string() : " layers " + layers);
+               (layers.empty() ? std::string() : " layers " + layers) + (moe.empty() ? std::string() : " " + moe);
     }
     basalt::model::Result set_history(const int32_t* tokens, int64_t n) override;
 

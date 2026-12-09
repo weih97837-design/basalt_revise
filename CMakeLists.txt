@@ -1007,6 +1007,10 @@ if(BUILD_TESTING)
   add_executable(seal_codec_test tests/models/qwen4exp/kernels/seal_codec_test.cpp)
   target_include_directories(seal_codec_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   basalt_cpu_test(NAME seal_codec_test COMMAND seal_codec_test)
+  # the top-k experiment's weights (header only): the model's own picks keep theirs, the extra ones come in at lambda
+  add_executable(moe_extra_test tests/models/qwen4exp/kernels/moe_extra_test.cpp)
+  target_include_directories(moe_extra_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  basalt_cpu_test(NAME moe_extra_test COMMAND moe_extra_test)
   # the expert layout text: real models' layouts and the refusals
   add_executable(expert_layout_test tests/core/expert_layout_test.cpp)
   target_link_libraries(expert_layout_test PRIVATE model_qwen4exp_engine)

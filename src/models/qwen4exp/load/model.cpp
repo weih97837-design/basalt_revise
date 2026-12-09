@@ -1,6 +1,7 @@
 #include "basalt/core/load_progress.hpp"
 #include "basalt/model/rope_flags.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
+#include "basalt/models/qwen4exp/kernels/router_top10.hpp"
 #include "models/qwen4exp/meta.hpp"
 #include "context.hpp"
 
@@ -36,6 +37,20 @@ int model(Context& context) {
                 g.native_dense = o.native_dense;
                 g.hc_bf16 = o.hc_bf16;
                 K = g.n_expert_used;
+                if (basalt::kernels::moe_extra_k() > 0) {
+                    // a test build's experiment (BASALT_MOE_TOPK): more routed experts a token than the model asks for.  Set
+                    // here, after the metadata, because K and the geometry feed the buffers, the prompt path and the caches
+                    const int want = basalt::kernels::moe_extra_k();
+                    if (want < K || want > 10 || want > g.n_expert) {
+                        basalt::log::error("basalt generate", "BASALT_MOE_TOPK %d: the model picks %d, and this version runs up to 10",
+                                           want, (int) K);
+                        return 2;
+                    }
+                    basalt::kernels::moe_extra_set(want, (int) K, basalt::kernels::moe_extra_lambda());
+                    basalt::log::warn("basalt generate", "measurement mode: %d routed experts a token (the model's own %d)%s", want,
+                                      (int) K, basalt::kernels::moe_extra_lambda() >= 0 ? ", the extra ones at a small weight" : "");
+                    g.n_expert_used = K = want;
+                }
                 keys = basalt::model::rope_keys(model_gguf, "qwen4exp");
             } catch (const std::exception& e) {
                 basalt::log::error("basalt generate", "reading the model's expert shape from %s: %s",

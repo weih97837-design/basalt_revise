@@ -1146,6 +1146,7 @@ void route(const float* logits, int32_t* ids, float* weights, int64_t T, int64_t
     const bool warp = k == 10 ? route_k<10>(logits, ids, weights, T, n_expert, stream, norm)
                     : k == 8 ? route_k<8>(logits, ids, weights, T, n_expert, stream, norm) : false;
     if (!warp) basalt::kernels::router_top10(logits, (int) T, (int) n_expert, (int) k, ids, weights, stream, norm);
+    basalt::kernels::moe_extra_reweight(weights, (int) T, (int) k, stream);   // a test build's top-k experiment (BASALT_MOE_LAMBDA)
     check("route");
 }
 __global__ void route_count_kernel(const int32_t* __restrict__ ids, int64_t n, uint32_t* __restrict__ hist, int n_expert) {

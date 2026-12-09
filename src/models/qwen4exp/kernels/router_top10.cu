@@ -236,4 +236,28 @@ void router_top10(const float* logits, int n_tokens, int n_expert, int k, int* i
     }
 }
 
+// ---- BASALT_MOE_TOPK / BASALT_MOE_LAMBDA (a test build's experiment, router_top10.hpp): one thread a token, k <= 64.
+namespace {
+int g_extra_k = 0, g_extra_base = 0;
+float g_extra_lambda = -1.0f;
+__global__ void moe_extra_kernel(float* __restrict__ weights, int n_tokens, int k, int base, float lambda) {
+    const int t = (int) (blockIdx.x * blockDim.x + threadIdx.x);
+    if (t < n_tokens) moe_extra_weights(weights + (size_t) t * k, k, base, lambda);
+}
+}  // namespace
+void moe_extra_set(int k, int base, float lambda) { g_extra_k = k; g_extra_base = base; g_extra_lambda = lambda; }
+int moe_extra_k() { return g_extra_k; }
+int moe_extra_base() { return g_extra_base; }
+float moe_extra_lambda() { return g_extra_lambda; }
+void moe_extra_reweight(float* weights, int n_tokens, int k, void* stream) {
+    if (g_extra_k <= 0 || g_extra_lambda < 0.0f || k <= g_extra_base || n_tokens < 1) return;
+    moe_extra_kernel<<<(unsigned) ((n_tokens + 127) / 128), 128, 0, (cudaStream_t) stream>>>(weights, n_tokens, k,
+                                                                                             g_extra_base, g_extra_lambda);
+    const cudaError_t e = cudaGetLastError();
+    if (e != cudaSuccess) {
+        basalt::log::error("basalt", "moe_extra_reweight launch: %s", cudaGetErrorString(e));
+        std::exit(1);
+    }
+}
+
 }  // namespace basalt::kernels
