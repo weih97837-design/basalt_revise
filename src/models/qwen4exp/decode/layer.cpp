@@ -475,7 +475,7 @@ KvPlan kv_plan(const QsaShapes& s, int64_t max_cells, int64_t ring_cells) {
     // sealed: the sink and the ring in FP16, whatever the context (the drafter's ring keeps its own format)
     if (g_kv_quark && ring_cells <= 0) {
         p.mode = 3;
-        p.slots = (basalt::kernels::kKvSealSink + basalt::kernels::kKvSealRing) / s.page_size;
+        p.slots = (basalt::kernels::kKvSealSink + basalt::kernels::kv_seal_ring()) / s.page_size;   // (the ring grows with BASALT_QUARK_RECENT)
         if (basalt::kernels::kv_seal_full_ring()) p.slots = std::max(p.slots, p.pages);   // the ring holds it all
         return p;
     }

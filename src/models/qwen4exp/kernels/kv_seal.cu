@@ -79,7 +79,7 @@ __device__ bool seg_job(const QsaSegTable& t, int j, KvHostPools& host, int& row
 
 template <bool SEG>
 __global__ void step_gather_kernel(QsaSegTable t, KvHostPools host, const int32_t* steps, int heads, int page_size,
-                                   Scratch sc) {
+                                   Scratch sc, int lag) {
     const int j = blockIdx.x;
     int row = 0;
     bool go = true;
@@ -87,7 +87,7 @@ __global__ void step_gather_kernel(QsaSegTable t, KvHostPools host, const int32_
     int first = 0;
     if (go) {
         first = *host.sealed;
-        go = first + seal::BLOCK <= steps[row * kStepCount + kStepPos] + 1 - kKvSealLag;
+        go = first + seal::BLOCK <= steps[row * kStepCount + kStepPos] + 1 - lag;
     }
     if (threadIdx.x == 0) sc.gate[j] = go ? 1 : 0;
     if (go) {
@@ -165,7 +165,7 @@ void step_launch(const QsaSegTable& t, const KvHostPools& host, int n_seg, const
     const int heads = (int) s.n_head_kv;
     const Scratch sc = scratch_of(scratch, host.quark, heads, n_seg);
     cudaStream_t st = (cudaStream_t) stream;
-    step_gather_kernel<SEG><<<n_seg, 256, 0, st>>>(t, host, steps, heads, (int) s.page_size, sc);
+    step_gather_kernel<SEG><<<n_seg, 256, 0, st>>>(t, host, steps, heads, (int) s.page_size, sc, kv_seal_lag());
     check("step gather");
     encode(sc, host.quark, n_seg * heads, host.codebook, stream, sc.gate, heads);   // nothing to seal: four empty launches
     step_finish_kernel<SEG><<<n_seg, 256, 0, st>>>(t, host, heads, sc);
@@ -173,11 +173,18 @@ void step_launch(const QsaSegTable& t, const KvHostPools& host, int n_seg, const
 }
 
 bool g_unsealed = false;   // kv_seal_set_unsealed
+int g_lag = 0;             // kv_seal_set_lag (0: kKvSealLag)
 std::string g_layers, g_capture;
 
 }  // namespace
 
 void kv_seal_set_unsealed(bool unsealed) { g_unsealed = unsealed; }
+void kv_seal_set_lag(int lag) { g_lag = lag; }
+int kv_seal_lag() { return g_lag > 0 ? g_lag : kKvSealLag; }
+int kv_seal_ring() {   // the lag and the defaults' headroom, whole multiples of 128 cells (512 for the defaults)
+    const int cells = kv_seal_lag() + (kKvSealRing - kKvSealLag);
+    return (cells + 127) / 128 * 128;
+}
 void kv_seal_set_unbiased(bool keys, bool values) {
     g_unbiased_k = keys;
     g_unbiased_v = values;
@@ -254,7 +261,7 @@ void kv_seal_prefill(const KvHostPools& host, const KvHostPools& stage, int64_t 
     if (cudaMemcpyAsync(&first, host.sealed, sizeof(first), cudaMemcpyDeviceToHost, st) != cudaSuccess ||
         cudaStreamSynchronize(st) != cudaSuccess)
         check("read the sealed count");
-    int64_t count = (n_cells - kKvSealLag - first) / seal::BLOCK;
+    int64_t count = (n_cells - kv_seal_lag() - first) / seal::BLOCK;
     if (count <= 0) return;
     const int heads = (int) s.n_head_kv;
     const size_t kb = (size_t) heads * seal::key_bytes(host.quark), vb = (size_t) heads * seal::value_bytes(host.quark);

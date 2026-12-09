@@ -299,6 +299,19 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
             basalt::kernels::idx_quant_set(which == "fp8" ? 1 : which == "int8" ? 2 : 0);
             basalt::log::warn("basalt generate", "measurement mode: the indexer's pooled keys rounded through %s", idxq);
         }
+        const char* recent = cli::kv_test_build() ? std::getenv("BASALT_QUARK_RECENT") : nullptr;
+        if (recent != nullptr && *recent != 0) {
+            // the newest cells stay in FP16 longer before QuarkKV seals them (kv_seal.hpp): the dense ring grows with it
+            char* end = nullptr;
+            const long lag = std::strtol(recent, &end, 10);
+            if (*end != 0 || lag < basalt::kernels::kKvSealLag || lag > 2048 || lag % 16 != 0) {
+                basalt::log::error("basalt generate", "BASALT_QUARK_RECENT is a multiple of 16 from %d to 2048 (got %s)",
+                                   basalt::kernels::kKvSealLag, recent);
+                return 2;
+            }
+            basalt::kernels::kv_seal_set_lag((int) lag);
+            basalt::log::warn("basalt generate", "measurement mode: the newest %ld cells stay in FP16 before QuarkKV seals them", lag);
+        }
         const char* layers = cli::kv_test_build() ? std::getenv("BASALT_QUARK_LAYERS") : nullptr;
         if (layers != nullptr && *layers != '\0') {
             std::vector<int> formats;

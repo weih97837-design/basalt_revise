@@ -86,6 +86,7 @@ public:
                (basalt::kernels::kv_seal_unbiased_keys() ? " unbiased_k" : "") +   // v0.8.4: the token scales' fit
                (basalt::kernels::kv_seal_unbiased_values() ? " unbiased_v" : "") +
                (basalt::kernels::idx_quant_mode() != 0 ? " idxq " + std::to_string(basalt::kernels::idx_quant_mode()) : "") +
+               (basalt::kernels::kv_seal_lag() != basalt::kernels::kKvSealLag ? " recent " + std::to_string(basalt::kernels::kv_seal_lag()) : "") +   // (which cells are sealed)
                (layers.empty() ? std::string() : " layers " + layers) + (moe.empty() ? std::string() : " " + moe);
     }
     basalt::model::Result set_history(const int32_t* tokens, int64_t n) override;
