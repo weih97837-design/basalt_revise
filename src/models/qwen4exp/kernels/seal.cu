@@ -526,7 +526,8 @@ void seal_set_viterbi_attr() {
 // ---------------------------------------------------------------------------
 
 void seal_encode_blocks(const float* x, int n_blocks, int b, const float* cb,
-                        const int8_t* signs, uint8_t* out, void* stream, const int32_t* gates, int blocks_per_gate) {
+                        const int8_t* signs, uint8_t* out, void* stream, const int32_t* gates, int blocks_per_gate,
+                        bool unbiased) {
     if (n_blocks <= 0) return;
     if (b < 2 || b > 4)
         throw std::runtime_error("basalt seal: unsupported bit width");
