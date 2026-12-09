@@ -64,7 +64,7 @@ Measured on an RTX 5090 with QuarkKV:
 
 | | |
 |---|---:|
-| Prompt reading, 40K tokens | about 21,700 tokens/s |
+| Prompt reading, 40K tokens | about 20,000 tokens/s |
 | Decode, one request | about 450 tokens/s |
 
 ## Requirements
