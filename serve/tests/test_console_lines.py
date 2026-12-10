@@ -211,6 +211,10 @@ class Hardware(unittest.TestCase):
         # K/V the engine keeps in RAM comes out of "other"
         kv = hardware_view(now, static, {"ram_experts_mib": 60 << 10, "ram_kv_mib": 7 << 10}, cards, l3)
         self.assertEqual(kv["ram_parts"], {"experts": 60 << 30, "kv": 7 << 30, "page_cache": 20 << 30, "other": 33 << 30})
+        # so does the n-gram table held in RAM
+        ng = hardware_view(now, static, {"ram_experts_mib": 60 << 10, "ram_kv_mib": 7 << 10, "ram_ngram_mib": 3 << 10}, cards, l3)
+        self.assertEqual(ng["ram_parts"], {"experts": 60 << 30, "kv": 7 << 30, "ngram": 3 << 30, "page_cache": 20 << 30,
+                                           "other": 30 << 30})
         self.assertNotIn("cpu_cores", hw)
         bare = hardware_view({"gpus": [{"index": 0}], "ram_used": 1, "ram_cached": None}, {}, {}, {}, [])
         self.assertEqual((bare["cpu_ccd"], bare["ram_parts"], bare["gpus"][0]["expert_slots"]), (None, None, None))

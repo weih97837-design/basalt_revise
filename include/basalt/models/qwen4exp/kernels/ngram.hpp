@@ -225,6 +225,9 @@ public:
     bool locked() const;
     /// True when the table is staged in an anonymous RAM region (`--ple-io ram`'s backing), locked or not.
     bool ram_staged() const;
+    /// Bytes of the table held in RAM: the staged region, or the whole mapped table when it is locked; 0 when rows
+    /// are read from the SSD.
+    uint64_t ram_bytes() const;
     uint64_t rows() const;
     /// Values per row (the table's ne0: n_embd / 16, 160 for Flash-Next); a gathered token is 16 rows of it.
     int head_dim() const;

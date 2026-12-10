@@ -205,7 +205,7 @@ std::string QfnEngine::info_words() {
                   "mtp_max=%d lookup=%d vram_free_mib=%lld cvec=%s arena_mib=%lld pool_workers=%d pcie_frac=%.2f "
                   "conversation_cache_mib=%lld conversation_cache_slots=%d "
                   "conversation_cache_min_free_mib=%lld conversation_cache_min_tokens=%d tail_role_token=%lld vram_elastic=%d "
-                  "ram_experts_mib=%lld ram_kv_mib=%lld ",
+                  "ram_experts_mib=%lld ram_kv_mib=%lld ram_ngram_mib=%lld ",
                   o.kv.c_str(),
                   (long long) (g.n_qsa_layers() > 0 && ss.qsa_states[ss.qsa_primary()].kv_mode == 1
                                    ? ss.qsa_states[ss.qsa_primary()].n_slots * 4 : 0),
@@ -222,7 +222,9 @@ std::string QfnEngine::info_words() {
                   (long long) ((srcp == &src ? (src.complement_ready() ? src.resident_bytes() : 0)
                                              : basalt::kernels::cpu::expert_layout().total) >> 20),
                   // the K/V held in pinned RAM: QuarkKV's coded blocks, or a streamed cache's host copies
-                  (long long) (basalt::core::qsa_kv_host_bytes() >> 20));
+                  (long long) (basalt::core::qsa_kv_host_bytes() >> 20),
+                  // the n-gram (PLE) table held in RAM; none when its rows are read from the SSD
+                  (long long) (ple_table.ram_bytes() >> 20));
     return line;
 }
 

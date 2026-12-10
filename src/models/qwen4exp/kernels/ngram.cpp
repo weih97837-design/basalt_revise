@@ -473,6 +473,10 @@ void PleTable::close() {
 bool PleTable::is_open() const { return impl_->data != nullptr || impl_->reader.is_open(); }
 bool PleTable::locked() const { return impl_->locked; }
 bool PleTable::ram_staged() const { return impl_->reader.ram_staged(); }
+uint64_t PleTable::ram_bytes() const {
+    if (impl_->reader.ram_staged()) return impl_->reader.ram_bytes();
+    return impl_->locked ? impl_->n_rows * (uint64_t) impl_->rb : 0;
+}
 const char* PleTable::format() const {
     return impl_->fmt == PleFormat::EXL3 ? ggml_type_name((uint32_t) (PLE_EXL3_TYPE_BASE + impl_->exl3_k))
          : impl_->fmt == PleFormat::NVFP4 ? "NVFP4"
