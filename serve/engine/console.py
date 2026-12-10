@@ -359,7 +359,8 @@ def engine_facts(info: dict) -> tuple[dict, list[list[int]]]:
 def hardware_view(now: dict, static: dict, info: dict, cards: dict, l3: list[list[int]]) -> dict:
     """The sampler's reading with what needs the engine: each card's experts, measured link and VRAM split (the expert
     slots, the KV cache when the engine says, and the rest of what is in use: weights, workspaces, other processes), the
-    load of each L3 group of processors (a CCD), and used RAM split into the engine's expert tier and the rest."""
+    load of each L3 group of processors (a CCD), and used RAM split into the engine's expert tier, its K/V (when it keeps
+    some in RAM) and the rest."""
     hw = dict(now)
     bus = {g.get("index"): norm_bus(g.get("bus")) for g in static.get("gpus") or []}
     gpus = []
@@ -383,7 +384,10 @@ def hardware_view(now: dict, static: dict, info: dict, cards: dict, l3: list[lis
     hw["ram_parts"] = None
     if isinstance(cached, int) and isinstance(used, int):
         experts = min(used, int(info.get("ram_experts_mib") or 0) << 20)
-        hw["ram_parts"] = {"experts": experts, "page_cache": cached, "other": used - experts}
+        kv = min(used - experts, int(info.get("ram_kv_mib") or 0) << 20)
+        hw["ram_parts"] = {"experts": experts, "page_cache": cached, "other": used - experts - kv}
+        if kv > 0:
+            hw["ram_parts"]["kv"] = kv
     return hw
 
 

@@ -208,6 +208,9 @@ class Hardware(unittest.TestCase):
                                                                  {"experts": 10 << 30, "kv": 0, "other": 2 << 30}])
         self.assertEqual(hw["cpu_ccd"], [20.0, 50.0])
         self.assertEqual(hw["ram_parts"], {"experts": 60 << 30, "page_cache": 20 << 30, "other": 40 << 30})
+        # K/V the engine keeps in RAM comes out of "other"
+        kv = hardware_view(now, static, {"ram_experts_mib": 60 << 10, "ram_kv_mib": 7 << 10}, cards, l3)
+        self.assertEqual(kv["ram_parts"], {"experts": 60 << 30, "kv": 7 << 30, "page_cache": 20 << 30, "other": 33 << 30})
         self.assertNotIn("cpu_cores", hw)
         bare = hardware_view({"gpus": [{"index": 0}], "ram_used": 1, "ram_cached": None}, {}, {}, {}, [])
         self.assertEqual((bare["cpu_ccd"], bare["ram_parts"], bare["gpus"][0]["expert_slots"]), (None, None, None))
