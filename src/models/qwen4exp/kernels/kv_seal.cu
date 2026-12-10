@@ -260,7 +260,19 @@ void kv_seal_step_seg(const QsaSegTable& t, const KvHostPools& any, const int32_
 void kv_seal_stage(const KvHostPools& stage, const KvHostPools& host, int64_t n_cells, const QsaShapes& s, void* stream) {
     if (n_cells <= 0) return;
     const int64_t pages = (n_cells + s.page_size - 1) / s.page_size;
-    stage_kernel<<<(unsigned) pages, 128, 0, (cudaStream_t) stream>>>(stage, host, read_pools(host), (int) n_cells,
+    QsaAttnPools p = read_pools(host);
+    if (stage.cache_pool != nullptr && host.store != nullptr && g_host_store) {
+        // every block that may be sealed by now (the count is on the device: the blocks past it are copied and not read)
+        const int64_t blocks = (n_cells - kKvSealSink + seal::BLOCK - 1) / seal::BLOCK;
+        if (blocks > 0 &&
+            cudaMemcpyAsync(stage.cache_pool, host.store, (size_t) blocks * (size_t) host.store_stride,
+                            cudaMemcpyDefault, (cudaStream_t) stream) != cudaSuccess)
+            check("stage the store");
+        p.seal_store = stage.cache_pool;
+        p.seal_map = nullptr;   // the whole range is in the copy
+        p.seal_cache = nullptr;
+    }
+    stage_kernel<<<(unsigned) pages, 128, 0, (cudaStream_t) stream>>>(stage, host, p, (int) n_cells,
                                                                       (int) s.n_head_kv, (int) s.page_size);
     check("stage");
 }

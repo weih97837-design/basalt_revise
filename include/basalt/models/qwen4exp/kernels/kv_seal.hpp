@@ -67,7 +67,9 @@ void kv_seal_step(const KvHostPools& host, const int32_t* step, const QsaShapes&
 void kv_seal_step_seg(const QsaSegTable& t, const KvHostPools& any, const int32_t* steps, const QsaShapes& s,
                       void* scratch, void* stream);
 
-/// The prompt path: cells [0, n_cells) into the identity-layout FP16 `stage` (rotated, like the cache).
+/// The prompt path: cells [0, n_cells) into the identity-layout FP16 `stage` (rotated, like the cache).  With the store
+/// in host memory, `stage.cache_pool` is a VRAM copy of a whole store: the coded blocks are first copied there in one
+/// transfer, and decoded from it (the decode's small reads would otherwise each cross PCIe).
 void kv_seal_stage(const KvHostPools& stage, const KvHostPools& host, int64_t n_cells, const QsaShapes& s, void* stream);
 /// The prompt path, after a chunk: seal every block that ends kKvSealLag behind `n_cells`, reading `stage`.
 /// Not capturable (reads the counter back).
