@@ -21,16 +21,16 @@ inline constexpr int kKvSealSink = 128;   ///< cells never sealed: the first one
 inline constexpr int kKvSealRing = 512;   ///< cells of the dense ring
 inline constexpr int kKvSealLag = 208;    ///< a block is sealed once it ends this far behind the head (draft rollback)
 
-/// A test build's measurement (BASALT_QUARK_RECENT), set before the states are built: the newest `lag` cells stay in FP16
-/// before a block is sealed (kKvSealLag when never set), and the dense ring holds the lag plus the headroom of the
-/// defaults (kKvSealRing - kKvSealLag), rounded up to a multiple of 128 cells.  A larger lag costs the ring's FP16 cells
-/// (2 KB a cell over the 10 QSA layers' two heads: 1,024 cells of lag is about 18 MB more a sequence) and the attention
-/// reads them as FP16 instead of sealed.
 /// Keep the coded store in pinned host memory, with `cache_blocks` seal blocks a layer cached in VRAM (0: none, every
 /// read goes over PCIe). Set before any state is created.
 void kv_seal_set_host_store(int cache_blocks);
 bool kv_seal_host_store();
 int kv_seal_cache_blocks();
+/// A test build's measurement (BASALT_QUARK_RECENT), set before the states are built: the newest `lag` cells stay in FP16
+/// before a block is sealed (kKvSealLag when never set), and the dense ring holds the lag plus the headroom of the
+/// defaults (kKvSealRing - kKvSealLag), rounded up to a multiple of 128 cells.  A larger lag costs the ring's FP16 cells
+/// (2 KB a cell over the 10 QSA layers' two heads: 1,024 cells of lag is about 18 MB more a sequence) and the attention
+/// reads them as FP16 instead of sealed.
 void kv_seal_set_lag(int lag);
 int kv_seal_lag();
 int kv_seal_ring();
