@@ -301,14 +301,21 @@ SEAL_HD uint32_t window(const uint8_t* code, int d, int b) {
 // The scale that leaves a token's residual `e` unbiased under its codewords c: <e, e> / <e, c>.  The scale the search
 // codes with is near the least-error one, whose reconstruction is shrunk (<e, a c> < <e, e>: about 1% for keys and 4%
 // for values on real K/V), while the cells that are never coded are not.  0 when the codewords carry nothing of e.
+//
+// Both sums add adjacent pairs level by level (D is a power of two): the order a thread block reduces in parallel
+// (seal.cu), so the encoder kernel does not walk the D values on one thread and stays bit for bit with this.
 SEAL_HD float unbiased_scale(const float* e, const uint8_t* code, const float* cb, int b) {
-    float ee = 0.0f, ec = 0.0f;
+    float ee[D], ec[D];
     for (int d = 0; d < D; ++d) {
-        const float c = cb[window(code, d, b)];
-        ee = add_rn(ee, mul_rn(e[d], e[d]));
-        ec = add_rn(ec, mul_rn(e[d], c));
+        ee[d] = mul_rn(e[d], e[d]);
+        ec[d] = mul_rn(e[d], cb[window(code, d, b)]);
     }
-    return ec > 0.0f ? ee / ec : 0.0f;
+    for (int s = 1; s < D; s *= 2)
+        for (int d = 0; d < D; d += 2 * s) {
+            ee[d] = add_rn(ee[d], ee[d + s]);
+            ec[d] = add_rn(ec[d], ec[d + s]);
+        }
+    return ec[0] > 0.0f ? ee[0] / ec[0] : 0.0f;
 }
 
 // ---------------------------------------------------------------------------

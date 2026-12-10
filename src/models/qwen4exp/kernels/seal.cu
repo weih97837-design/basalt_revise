@@ -342,10 +342,35 @@ seal_viterbi_kernel(const float* __restrict__ x,
         __syncthreads();   // the next try overwrites the backpointers the walk read
     }
 
+    // as seal::unbiased_scale (res is the row's residual, codebuf its codes): a product of each sum a thread, added in
+    // adjacent pairs level by level - five shuffles in a warp, then the eight warps' sums on thread 0.  On one thread the
+    // whole row cost 8% of a prompt's speed and 3% of the decode's (v0.8.3).
+    static_assert(SEAL_D == 256, "eight warps a row");
+    float ee = 0.0f, ec = 0.0f;
+    const bool fit = unbiased != 0 && best_sc != 0;
+    if (fit) {
+        ee = __fmul_rn(res[tid], res[tid]);
+        ec = __fmul_rn(res[tid], cbs[seal::window(codebuf, tid, b)]);
+        for (int s = 1; s < 32; s <<= 1) {
+            ee = __fadd_rn(ee, __shfl_down_sync(0xffffffffu, ee, s));
+            ec = __fadd_rn(ec, __shfl_down_sync(0xffffffffu, ec, s));
+        }
+        if ((tid & 31) == 0) {   // work is free after the search
+            work[tid >> 5] = ee;
+            work[8 + (tid >> 5)] = ec;
+        }
+        __syncthreads();
+    }
+
     if (tid == 0) {
         uint16_t stored = best_sc;
-        if (unbiased != 0 && best_sc != 0) {   // as seal::encode_block: res is the row's residual, codebuf its codes
-            const uint16_t fair = seal::to_bf16(seal::unbiased_scale(res, codebuf, cbs, b));
+        if (fit) {
+            for (int s = 1; s < 8; s <<= 1)
+                for (int w = 0; w < 8; w += 2 * s) {
+                    work[w] = __fadd_rn(work[w], work[w + s]);
+                    work[8 + w] = __fadd_rn(work[8 + w], work[8 + w + s]);
+                }
+            const uint16_t fair = work[8] > 0.0f ? seal::to_bf16(work[0] / work[8]) : (uint16_t) 0;
             if (fair != 0) stored = fair;
         }
         memcpy(out + bb + static_cast<size_t>(SEAL_BLOCK) *

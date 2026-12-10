@@ -78,7 +78,7 @@ Batched serving loads every CUDA kernel at start. This costs about 300 MiB of VR
 
 Measured on an RTX 5090:
 
-- A 40K-token prompt read at about 21,700 tok/s.
+- A 40K-token prompt read at about 20,000 tok/s.
 - Single decode at about 450 tok/s.
 
 ## The console log

@@ -134,4 +134,4 @@ This configuration was tested on an RTX 5090:
 }
 ```
 
-With this configuration on an RTX 5090: a 40K-token prompt reads at about 21,700 tok/s, and a single request decodes at about 450 tok/s.
+With this configuration on an RTX 5090: a 40K-token prompt reads at about 20,000 tok/s, and a single request decodes at about 450 tok/s.

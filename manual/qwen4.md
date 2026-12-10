@@ -82,7 +82,7 @@ Decode windows run the routed experts with 16-bit activations. Prompt reads of 1
 
 On an RTX 5090:
 
-- A 40K-token prompt reads at about 21,700 tok/s.
+- A 40K-token prompt reads at about 20,000 tok/s.
 - A single request decodes at about 450 tok/s.
 
 ## Chat
