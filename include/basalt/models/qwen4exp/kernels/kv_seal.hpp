@@ -26,6 +26,9 @@ inline constexpr int kKvSealLag = 208;    ///< a block is sealed once it ends th
 void kv_seal_set_host_store(int cache_blocks);
 bool kv_seal_host_store();
 int kv_seal_cache_blocks();
+/// The cache's growth past its floor: one block for every 2^shift blocks the sequence has sealed; -1: it does not grow.
+void kv_seal_set_cache_shift(int shift);
+int kv_seal_cache_shift();
 /// A test build's measurement (BASALT_QUARK_RECENT), set before the states are built: the newest `lag` cells stay in FP16
 /// before a block is sealed (kKvSealLag when never set), and the dense ring holds the lag plus the headroom of the
 /// defaults (kKvSealRing - kKvSealLag), rounded up to a multiple of 128 cells.  A larger lag costs the ring's FP16 cells

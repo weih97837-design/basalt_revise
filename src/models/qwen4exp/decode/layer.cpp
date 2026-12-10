@@ -527,16 +527,32 @@ uint64_t kv_seal_blocks_of(const QsaShapes& s, int format, int64_t max_cells) {
     return basalt::kernels::kv_seal_store_bytes(s, format, max_cells) /
            ((uint64_t) s.n_head_kv * basalt::kernels::seal::head_bytes(format));
 }
+// The cache's floor (its pool, held from the start), and the slots it reaches when the sequence fills max_cells.
 uint64_t kv_seal_cache_slots() {
     const int n = basalt::kernels::kv_seal_cache_blocks();
     return n <= 0 ? 0 : (uint64_t) std::max<int64_t>(n, basalt::kernels::kKvStreamMinSlots);
 }
-uint64_t kv_seal_cache_state_bytes(const QsaShapes& s, int format, int64_t max_cells) {
+uint64_t kv_seal_cache_grown(const QsaShapes& s, int format, int64_t max_cells) {
+    const int shift = basalt::kernels::kv_seal_cache_shift();
+    if (kv_seal_cache_slots() == 0 || shift < 0) return 0;
+    return kv_seal_blocks_of(s, format, max_cells) >> shift;
+}
+// The bytes a page of 4 cells adds to the growing part, when a page carries a whole number of them (an elastic state
+// keeps it in its arena, which backs it with the sequence's cells); 0: it is held whole from the start.
+uint64_t kv_seal_cache_page_bytes(const QsaShapes& s, int format) {
+    const int shift = basalt::kernels::kv_seal_cache_shift();
+    const uint64_t block = (uint64_t) s.n_head_kv * basalt::kernels::seal::head_bytes(format);
+    const uint64_t per = (uint64_t) (basalt::kernels::seal::BLOCK / s.page_size) << (shift < 0 ? 0 : shift);
+    return shift >= 0 && block % per == 0 ? block / per : 0;
+}
+uint64_t kv_seal_cache_state_bytes(const QsaShapes& s, int format, int64_t max_cells, bool elastic) {
     const uint64_t slots = kv_seal_cache_slots();
     if (slots == 0) return 0;
-    return kv_seal_blocks_of(s, format, max_cells) * 4 +
-           basalt::kernels::kv_stream_map_bytes((int64_t) slots) +
-           slots * s.n_head_kv * basalt::kernels::seal::head_bytes(format) + 8 * 16;
+    const uint64_t grown = kv_seal_cache_grown(s, format, max_cells), all = slots + grown;
+    const uint64_t block = (uint64_t) s.n_head_kv * basalt::kernels::seal::head_bytes(format);
+    const bool in_arena = elastic && kv_seal_cache_page_bytes(s, format) != 0;
+    return kv_seal_blocks_of(s, format, max_cells) * 4 + basalt::kernels::kv_stream_map_bytes((int64_t) all) +
+           slots * block + (in_arena ? 0 : grown * block) + 8 * 16;
 }
 uint64_t kv_pool_bytes(const QsaShapes& s, int64_t pages, bool k8v5, bool hybrid, bool int8) {
     if (k8v5) {   // K8V5: the rotated Q8_0 K blocks plus the rotated Q5_1 V blocks (kv_k8v5.hpp)
@@ -566,7 +582,7 @@ uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_ro
     if (p.mode == 3)
         n += (uint64_t) p.slots * s.n_head_kv * s.page_size * s.head_dim * 2 * 2 + 4 * 16 +
              kv_seal_state_bytes(s, g_kv_quark) +
-             (basalt::kernels::kv_seal_host_store() ? kv_seal_cache_state_bytes(s, g_kv_quark, max_cells)
+             (basalt::kernels::kv_seal_host_store() ? kv_seal_cache_state_bytes(s, g_kv_quark, max_cells, elastic)
               : elastic ? 0 : basalt::kernels::kv_seal_store_bytes(s, g_kv_quark, max_cells));
     else if (!elastic)
         n += kv_pool_bytes(s, p.slots, g_kv_k8v5 && ring_cells <= 0, g_kv_hybrid && ring_cells <= 0,
@@ -636,6 +652,7 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
     const uint64_t seal_block = st.quark == 0 ? 0 : (uint64_t) s.n_head_kv * basalt::kernels::seal::head_bytes(st.quark);
     const uint64_t seal_pages = (uint64_t) basalt::kernels::seal::BLOCK / s.page_size;   // pages a block's cells fill
     uint8_t* seal_store = nullptr;
+    uint8_t* seal_cache_ext = nullptr;   // a host store's growing cache, when the state's arena holds it
     uint64_t seal_stride = seal_block;
     if (elastic) {
         // the same arrays, each in its own reserved range: per page, the row bytes of each array
@@ -730,6 +747,14 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
             page_bytes.push_back((uint64_t) (s.page_size / s.idx_block) * row);
             tails.push_back(2 * row);
         }
+        // a host store's growing cache: backed with the sequence's cells like the rest of the arena
+        const uint64_t cache_pb = st.quark != 0 && basalt::kernels::kv_seal_host_store() && kv_seal_cache_grown(s, st.quark, max_cells) != 0
+                                      ? kv_seal_cache_page_bytes(s, st.quark) : 0;
+        const size_t cache_at = page_bytes.size();
+        if (cache_pb != 0) {
+            page_bytes.push_back(cache_pb);
+            tails.push_back(0);
+        }
         const size_t rope_at = page_bytes.size();   // the cos array (sin follows), when this state owns the table
         if (share_rope == nullptr) {
             page_bytes.push_back((uint64_t) s.page_size * rope_row);
@@ -786,6 +811,7 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
             st.cos_tab = (float*) a->array(rope_at);
             st.sin_tab = (float*) a->array(rope_at + 1);
         }
+        if (cache_pb != 0) seal_cache_ext = a->array(cache_at);
         if (st.quark != 0) {
             st.k_pool = c.take<uint16_t>(rows * s.head_dim);
             st.v_pool = c.take<uint16_t>(rows * s.head_dim);
@@ -899,9 +925,10 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
             g_kv_host_bytes += bytes;
             st.host.store = d;
             st.host.store_stride = (int64_t) seal_block;
-            const uint64_t slots = kv_seal_cache_slots();
-            if (slots != 0) {
+            const uint64_t floor = kv_seal_cache_slots();
+            if (floor != 0) {
                 const uint64_t blocks = kv_seal_blocks_of(s, st.quark, max_cells);
+                const uint64_t grown = kv_seal_cache_grown(s, st.quark, max_cells), slots = floor + grown;
                 auto& m = st.host.cache;
                 m.n_blocks = (int64_t) blocks;
                 m.n_slots = (int64_t) slots;
@@ -912,7 +939,11 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
                 m.miss_block = c.take<int32_t>(slots);
                 m.miss_slot = c.take<int32_t>(slots);
                 m.ctl = c.take<int32_t>((uint64_t) basalt::kernels::kKvCtlInts);
-                st.host.cache_pool = c.take_bytes(slots * seal_block);
+                st.host.cache_pool = c.take_bytes(floor * seal_block);
+                st.host.cache_floor = (int32_t) floor;
+                st.host.cache_shift = basalt::kernels::kv_seal_cache_shift();
+                if (grown != 0)   // the arena's range, else held whole here
+                    st.host.cache_ext = seal_cache_ext != nullptr ? seal_cache_ext : c.take_bytes(grown * seal_block);
             }
         } else {
             st.host.store = elastic ? seal_store
@@ -1265,6 +1296,8 @@ basalt::kernels::QsaAttnPools qsa_attn_pools(const QsaState& st) {
         pools.seal_codebook = st.host.codebook;
         pools.seal_map = st.host.cache.page_table;
         pools.seal_cache = st.host.cache_pool;
+        pools.seal_cache_ext = st.host.cache_ext;
+        pools.seal_cache_floor = st.host.cache_floor;
     }
     return pools;
 }

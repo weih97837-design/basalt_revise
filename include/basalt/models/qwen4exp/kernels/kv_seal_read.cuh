@@ -38,7 +38,10 @@ __device__ __forceinline__ void seal_load(const QsaAttnPools& p, bool value, lon
     const uint8_t* base = p.seal_store + (size_t) sb * (size_t) p.seal_stride;
     if (p.seal_map != nullptr) {
         const int slot_at = __ldg(p.seal_map + sb);
-        if (slot_at >= 0) base = p.seal_cache + (size_t) slot_at * (size_t) p.seal_stride;
+        if (slot_at >= 0)
+            base = p.seal_cache_ext != nullptr && slot_at >= p.seal_cache_floor
+                       ? p.seal_cache_ext + (size_t) (slot_at - p.seal_cache_floor) * (size_t) p.seal_stride
+                       : p.seal_cache + (size_t) slot_at * (size_t) p.seal_stride;
     }
     const uint8_t* blk = base +
                          (value ? (size_t) kv_heads * seal::key_bytes(p.quark) + (size_t) kvh * seal::value_bytes(p.quark)

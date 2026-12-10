@@ -307,8 +307,14 @@ bool session_kv_map(SessionState& s, int64_t cells, std::string& err) {
 
 bool session_kv_unmap(SessionState& s, int64_t cells, std::string& err) {
     for (int64_t j = 0; s.qsa_states != nullptr && j < s.qsa_alloc; ++j)
-        if (KvArena* a = s.qsa_states[s.qsa_ord0 + j].kv_arena)
+        if (KvArena* a = s.qsa_states[s.qsa_ord0 + j].kv_arena) {
             if (!a->unmap(cells, err)) return false;
+            // a QuarkKV cache's growing slots lived in the pages just given back: it starts over (a cache never changes
+            // a result, only where a block is read from)
+            const QsaState& st = s.qsa_states[s.qsa_ord0 + j];
+            if (st.host.cache_ext != nullptr && st.host.cache.page_table != nullptr)
+                basalt::kernels::kv_stream_reset(st.host.cache, nullptr);
+        }
     for (KvArena* a : s.kv_extra)
         if (!a->unmap(cells, err)) return false;
     return true;

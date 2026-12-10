@@ -55,7 +55,7 @@ void usage() {
                  "                       a cache of the most used ones in VRAM; saves about 3.6 KB of VRAM a token\n"
                  "                       for a few percent of speed. Off by default\n"
                  "  --kv-ram-cache N     --kv-ram: blocks of 16 tokens a layer and conversation cached in VRAM\n"
-                 "                       (default 1024, about 60 MB a conversation; 0: none, much slower)\n"
+                 "                       (default 1024, about 60 MB a conversation, held from the start; 0: none, much\n"\n                 "                       slower); a conversation adds a quarter of its own blocks past it\n"
                  "  --serve              stay resident and take requests on stdin (the server's mode)\n"
                  "  --exp NAME=VALUE[,...]  diagnostics; concur9_logit_hash=1 prints a hash of each accepted row's\n"
                  "                       logits on stderr; beside_loan=1 makes a prompt read beside decoding slots\n"

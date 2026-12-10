@@ -110,7 +110,7 @@ __device__ int block_scan(int v, int* warp_sums, int& total) {
 // One map's resolve by the whole block (RT threads): resolve_kernel's body, and each block's of resolve_seg_kernel.
 __device__ void resolve_block(const KvStreamMap& m, const int32_t* __restrict__ ids, const int32_t* __restrict__ steps,
                               int n_q, int cap, int page_size, int first = 0, int limit = 0x7fffffff,
-                              int max_ref = 1) {
+                              int max_ref = 1, int n_live = -1) {
     __shared__ int s_nmiss, s_lookups, s_cut;
     __shared__ int warp_sums[32];
     const int epoch = m.ctl[0] + 1;
@@ -144,7 +144,7 @@ __device__ void resolve_block(const KvStreamMap& m, const int32_t* __restrict__ 
     __syncthreads();
     // 2. one victim per miss: a clock sweep from the hand. A slot this call uses (stamp == epoch) is never taken;
     //    a referenced one loses a count as the hand passes it and is taken once it has none.
-    const int raw_need = s_nmiss, n = (int) m.n_slots;
+    const int raw_need = s_nmiss, n = n_live >= 0 ? n_live : (int) m.n_slots;
     const int need = raw_need < n ? raw_need : n;
     int hand = m.ctl[1], got = 0;
     for (int scanned = 0; got < need && scanned < (max_ref + 2) * n; scanned += RT) {
@@ -219,8 +219,27 @@ __global__ void copy_kernel(KvStreamMap m, Runs r) { copy_misses(m, r, blockIdx.
 __global__ void __launch_bounds__(RT) resolve_sealed_kernel(KvHostPools host, const int32_t* __restrict__ ids,
                                                             const int32_t* __restrict__ steps, int n_q, int cap,
                                                             int sink_cells) {
-    resolve_block(host.cache, ids, steps, n_q, cap, seal::BLOCK, sink_cells, *host.sealed, SEALED_MAX_REF);
+    resolve_block(host.cache, ids, steps, n_q, cap, seal::BLOCK, sink_cells, *host.sealed, SEALED_MAX_REF,
+                  host.cache_live());
 }
+
+// The sealed cache's copy: block blk, blk + nblk, ... of the misses from the host store into their slots.
+__device__ void copy_sealed(const KvHostPools& host, int blk, int nblk) {
+    const KvStreamMap& m = host.cache;
+    const int need = m.ctl[2];
+    const int len = (int) host.store_stride;
+    for (int k = blk; k < need; k += nblk) {
+        const long long b = m.miss_block[k], sl = m.miss_slot[k];
+        const uint4* src = reinterpret_cast<const uint4*>(host.store + b * len);
+        uint8_t* at = host.cache_ext != nullptr && sl >= host.cache_floor
+                          ? host.cache_ext + (sl - host.cache_floor) * len
+                          : host.cache_pool + sl * len;
+        uint4* dst = reinterpret_cast<uint4*>(at);
+        for (int i = threadIdx.x; i < len / 16; i += blockDim.x) dst[i] = src[i];
+    }
+}
+
+__global__ void copy_sealed_kernel(KvHostPools host) { copy_sealed(host, blockIdx.x, gridDim.x); }
 
 // Block j: segment j's rows resolve into its slot's map.  A segment without a slot or rows, or a resident slot (null
 // map), does nothing.  The segments name distinct slots, so no two blocks touch one map.
@@ -260,19 +279,13 @@ __global__ void __launch_bounds__(RT) resolve_sealed_seg_kernel(QsaSegTable t, c
     if (!sealed_seg(t, blockIdx.x, sg)) return;
     const KvHostPools& host = t.slots[sg.slot].host;
     resolve_block(host.cache, ids + (long long) sg.first * cap, steps + (long long) sg.first * kStepCount, sg.len, cap,
-                  seal::BLOCK, host.sink_blocks * page_size, *host.sealed, SEALED_MAX_REF);
+                  seal::BLOCK, host.sink_blocks * page_size, *host.sealed, SEALED_MAX_REF, host.cache_live());
 }
 
 __global__ void copy_sealed_seg_kernel(QsaSegTable t) {
     QsaSeg sg;
     if (!sealed_seg(t, blockIdx.y, sg)) return;
-    const KvHostPools& host = t.slots[sg.slot].host;
-    Runs r{};
-    r.src[0] = host.store;
-    r.dst[0] = host.cache_pool;
-    r.len[0] = (int) host.store_stride;
-    r.n = 1;
-    copy_misses(host.cache, r, blockIdx.x, gridDim.x);
+    copy_sealed(t.slots[sg.slot].host, blockIdx.x, gridDim.x);
 }
 
 __global__ void reset_kernel(KvStreamMap m) {
@@ -350,12 +363,7 @@ void kv_seal_cache_resolve(const KvHostPools& host, const int32_t* ids, const in
     resolve_sealed_kernel<<<1, RT, 0, (cudaStream_t) stream>>>(host, ids, steps, (int) n_q, (int) cap,
                                                               host.sink_blocks * (int) s.page_size);
     check("resolve sealed");
-    Runs r{};
-    r.src[0] = host.store;
-    r.dst[0] = host.cache_pool;
-    r.len[0] = (int) host.store_stride;   // a host store's blocks lie end to end
-    r.n = 1;
-    copy_kernel<<<96, 128, 0, (cudaStream_t) stream>>>(host.cache, r);
+    copy_sealed_kernel<<<96, 128, 0, (cudaStream_t) stream>>>(host);   // (a host store's blocks lie end to end)
     check("copy sealed");
 }
 

@@ -337,6 +337,16 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
                 }
             }
             basalt::kernels::kv_seal_set_host_store((int) blocks);
+            // BASALT_QUARK_CACHE_GROW: the cache's growth past its floor, one block for every 2^N sealed (-1: none)
+            if (const char* grow = std::getenv("BASALT_QUARK_CACHE_GROW"); grow != nullptr && *grow != 0) {
+                char* end = nullptr;
+                const long shift = std::strtol(grow, &end, 10);
+                if (*end != 0 || shift < -1 || shift > 8) {
+                    basalt::log::error("basalt generate", "BASALT_QUARK_CACHE_GROW is -1 (off) or 0 to 8 (got %s)", grow);
+                    return 2;
+                }
+                basalt::kernels::kv_seal_set_cache_shift((int) shift);
+            }
             basalt::log::warn("basalt generate", "measurement mode: QuarkKV's coded store in system RAM, %ld blocks a layer "
                               "cached in VRAM", blocks);
         }

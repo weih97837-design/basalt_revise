@@ -69,6 +69,20 @@ struct KvHostPools {
     /// null: no cache. `cache.page_table[seal block]` is the slot in `cache_pool` (store_stride bytes each), or -1.
     KvStreamMap cache;
     uint8_t* cache_pool = nullptr;
+    /// The cache grows with the sequence: slots [0, cache_floor) are `cache_pool`, slot cache_floor + k is
+    /// `cache_ext` + k blocks, and (sealed blocks >> cache_shift) of those are in use, no more than cache.n_slots in
+    /// all. `cache_ext` null: the pool alone (cache.n_slots == cache_floor).
+    uint8_t* cache_ext = nullptr;
+    int32_t cache_floor = 0;
+    int32_t cache_shift = 0;
+#ifdef __CUDACC__
+    __device__ int cache_live() const {
+        if (cache_ext == nullptr) return (int) cache.n_slots;
+        const int blocks = (*sealed - sink_blocks * 4) / 16;   // (the seal block: 16 cells, 4 pages of 4)
+        const int live = cache_floor + (blocks > 0 ? blocks >> cache_shift : 0);
+        return live < (int) cache.n_slots ? live : (int) cache.n_slots;
+    }
+#endif
     /// The block of the copy that holds logical block `b`.
 #ifdef __CUDACC__
     __host__ __device__

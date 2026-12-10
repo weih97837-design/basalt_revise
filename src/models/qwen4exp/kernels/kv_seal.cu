@@ -180,6 +180,7 @@ bool g_unsealed = false;   // kv_seal_set_unsealed
 int g_lag = 0;             // kv_seal_set_lag (0: kKvSealLag)
 bool g_host_store = false; // kv_seal_set_host_store
 int g_cache_blocks = 0;
+int g_cache_shift = 2;     // kv_seal_set_cache_shift: a quarter of the sealed blocks past the floor
 std::string g_layers, g_capture;
 
 }  // namespace
@@ -191,6 +192,8 @@ void kv_seal_set_host_store(int cache_blocks) {
     g_cache_blocks = cache_blocks;
 }
 bool kv_seal_host_store() { return g_host_store; }
+void kv_seal_set_cache_shift(int shift) { g_cache_shift = shift; }
+int kv_seal_cache_shift() { return g_cache_shift; }
 int kv_seal_cache_blocks() { return g_cache_blocks; }
 int kv_seal_lag() { return g_lag > 0 ? g_lag : kKvSealLag; }
 int kv_seal_ring() {   // the lag and the defaults' headroom, whole multiples of 128 cells (512 for the defaults)

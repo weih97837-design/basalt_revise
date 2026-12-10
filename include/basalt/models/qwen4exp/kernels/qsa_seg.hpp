@@ -71,6 +71,8 @@ struct QsaSegSlot {
             p.seal_codebook = host.codebook;
             p.seal_map = host.cache.page_table;
             p.seal_cache = host.cache_pool;
+            p.seal_cache_ext = host.cache_ext;
+            p.seal_cache_floor = host.cache_floor;
         }
         return p;
     }
