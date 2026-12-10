@@ -525,8 +525,8 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     {
         // a test build's experiment, not in the help: more routed experts a token than the model asks for (model.cpp applies it
         // after the model's own count is known), and with a lambda the model's own picks keep their weights and the extra
-        // ones come in at lambda (router_top10.hpp).  The prompt path and the single-stream decode honour it; the verify
-        // window refuses it, so run it with speculation off.
+        // ones come in at lambda (router_top10.hpp).  The prompt path, the single-token decode and the verify window honour it;
+        // the drafter's own router does not (it only proposes), and it has been run with speculation off only.
         const char* topk = cli::kv_test_build() ? std::getenv("BASALT_MOE_TOPK") : nullptr;
         const char* lambda_text = cli::kv_test_build() ? std::getenv("BASALT_MOE_LAMBDA") : nullptr;
         const bool has_topk = topk != nullptr && *topk != '\0';

@@ -2,6 +2,7 @@
 #include "record.hpp"
 #include "expert_plan.hpp"
 #include "basalt/core/load_progress.hpp"
+#include "basalt/models/qwen4exp/kernels/router_top10.hpp"
 #include "basalt/models/qwen4exp/decode/verify.hpp"
 #include "basalt/models/qwen4exp/decode/native_head.hpp"
 #include "basalt/kernels/iq_kernels.hpp"
@@ -384,6 +385,8 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
                 native_router_multi(v_.logits_, v_.ids_, v_.w_, n, (int) NE, (int) K, cs, g.norm_topk);
             }
         } catch (const std::exception& e) { err = "verify router: " + std::string(e.what()); return false; }
+        // a test build's top-k experiment (BASALT_MOE_LAMBDA): after the router, in stream order, before anything reads w_
+        basalt::kernels::moe_extra_reweight(v_.w_, n, (int) K, cs);
     } else
     for (int t = 0; t < T; ++t) {
         MoEBuffers mb = ss.moe;
