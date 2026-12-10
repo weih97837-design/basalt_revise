@@ -317,7 +317,7 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
         if (host != nullptr && std::string(host) == "1") {
             // the coded store in pinned host memory (kv_seal.hpp), with this many seal blocks a layer cached in VRAM
             const char* cache = std::getenv("BASALT_QUARK_CACHE");
-            long blocks = 2048;
+            long blocks = 1024;
             if (cache != nullptr && *cache != 0) {
                 char* end = nullptr;
                 blocks = std::strtol(cache, &end, 10);

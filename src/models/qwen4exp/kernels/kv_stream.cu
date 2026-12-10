@@ -239,6 +239,37 @@ __global__ void copy_seg_kernel(QsaSegTable t, QsaShapes s) {
     copy_misses(sl.map, r, blockIdx.x, gridDim.x);
 }
 
+// The sealed caches of a batch window: block j resolves segment j's selections in its slot's map; the copy kernel
+// (grid (copy blocks, segments)) then fills the slots.  Both skip the same segments, so a copy never replays an
+// earlier window's miss list.
+__device__ bool sealed_seg(const QsaSegTable& t, int j, QsaSeg& sg) {
+    sg = t.segs[j];
+    return sg.slot >= 0 && sg.len > 0 && t.slots[sg.slot].host.quark != 0 &&
+           t.slots[sg.slot].host.cache.page_table != nullptr;
+}
+
+__global__ void __launch_bounds__(RT) resolve_sealed_seg_kernel(QsaSegTable t, const int32_t* __restrict__ ids,
+                                                                const int32_t* __restrict__ steps, int cap,
+                                                                int page_size) {
+    QsaSeg sg;
+    if (!sealed_seg(t, blockIdx.x, sg)) return;
+    const KvHostPools& host = t.slots[sg.slot].host;
+    resolve_block(host.cache, ids + (long long) sg.first * cap, steps + (long long) sg.first * kStepCount, sg.len, cap,
+                  seal::BLOCK, host.sink_blocks * page_size, *host.sealed);
+}
+
+__global__ void copy_sealed_seg_kernel(QsaSegTable t) {
+    QsaSeg sg;
+    if (!sealed_seg(t, blockIdx.y, sg)) return;
+    const KvHostPools& host = t.slots[sg.slot].host;
+    Runs r{};
+    r.src[0] = host.store;
+    r.dst[0] = host.cache_pool;
+    r.len[0] = (int) host.store_stride;
+    r.n = 1;
+    copy_misses(host.cache, r, blockIdx.x, gridDim.x);
+}
+
 __global__ void reset_kernel(KvStreamMap m) {
     const long long i0 = (long long) blockIdx.x * blockDim.x + threadIdx.x, st = (long long) gridDim.x * blockDim.x;
     for (long long i = i0; i < m.n_blocks; i += st) m.page_table[i] = -1;
@@ -321,6 +352,15 @@ void kv_seal_cache_resolve(const KvHostPools& host, const int32_t* ids, const in
     r.n = 1;
     copy_kernel<<<96, 128, 0, (cudaStream_t) stream>>>(host.cache, r);
     check("copy sealed");
+}
+
+void kv_seal_cache_resolve_seg(const QsaSegTable& t, const int32_t* ids, const int32_t* steps, int64_t cap,
+                               const QsaShapes& s, void* stream) {
+    if (t.n_seg <= 0) return;
+    resolve_sealed_seg_kernel<<<t.n_seg, RT, 0, (cudaStream_t) stream>>>(t, ids, steps, (int) cap, (int) s.page_size);
+    check("resolve sealed seg");
+    copy_sealed_seg_kernel<<<dim3(96, (unsigned) t.n_seg), 128, 0, (cudaStream_t) stream>>>(t);
+    check("copy sealed seg");
 }
 
 void kv_ring_table(int32_t* page_table, int64_t n_blocks, int64_t n_slots, void* stream) {

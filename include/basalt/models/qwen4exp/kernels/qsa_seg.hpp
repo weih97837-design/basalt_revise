@@ -69,6 +69,8 @@ struct QsaSegSlot {
             p.seal_stride = host.store_stride;
             p.seal_sealed = host.sealed;
             p.seal_codebook = host.codebook;
+            p.seal_map = host.cache.page_table;
+            p.seal_cache = host.cache_pool;
         }
         return p;
     }
@@ -118,6 +120,10 @@ void qsa_block_scores_seg_wide(const QsaSegTable& t, const float* q_idx, const i
 /// into its slot's map and the misses are copied from that slot's host copy into its pool, for each slot what
 /// kv_stream_resolve does over that slot's rows alone.  A segment with a negative slot or no rows, and a resident slot
 /// (null map), are skipped.  Capturable.  Every streamed slot holds at least kKvStreamMinSlots pages.
+/// QuarkKV with the store in host memory: each segment's sealed blocks resident in its slot's cache (kv_stream.hpp,
+/// kv_seal_cache_resolve).  A slot without a cache is skipped.
+void kv_seal_cache_resolve_seg(const QsaSegTable& t, const int32_t* ids, const int32_t* steps, int64_t cap,
+                               const QsaShapes& s, void* stream);
 void kv_stream_resolve_seg(const QsaSegTable& t, const int32_t* ids, const int32_t* steps, int64_t cap,
                            const QsaShapes& s, void* stream);
 
