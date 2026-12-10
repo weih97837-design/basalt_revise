@@ -26,6 +26,9 @@ void check(const char* what) {
 }
 
 constexpr int RT = 1024;   // the resolve block
+// The sealed cache counts uses up to this: a block used again and again outlasts one a single call touched.  The
+// streamed pools keep one reference bit (a plain second chance).
+constexpr int SEALED_MAX_REF = 3;
 
 // The per-block byte runs of the (up to four) pool arrays: block b of array i is bytes [b * len, (b + 1) * len).
 struct Runs {
@@ -106,7 +109,8 @@ __device__ int block_scan(int v, int* warp_sums, int& total) {
 
 // One map's resolve by the whole block (RT threads): resolve_kernel's body, and each block's of resolve_seg_kernel.
 __device__ void resolve_block(const KvStreamMap& m, const int32_t* __restrict__ ids, const int32_t* __restrict__ steps,
-                              int n_q, int cap, int page_size, int first = 0, int limit = 0x7fffffff) {
+                              int n_q, int cap, int page_size, int first = 0, int limit = 0x7fffffff,
+                              int max_ref = 1) {
     __shared__ int s_nmiss, s_lookups, s_cut;
     __shared__ int warp_sums[32];
     const int epoch = m.ctl[0] + 1;
@@ -126,8 +130,9 @@ __device__ void resolve_block(const KvStreamMap& m, const int32_t* __restrict__ 
             ++lookups;
             const int sl = m.page_table[b];
             if (sl >= 0) {
+                // one use a call (queries that share a block may race here: it only blurs the count)
+                if (m.slot_stamp[sl] != epoch && m.slot_ref[sl] < max_ref) m.slot_ref[sl] += 1;
                 m.slot_stamp[sl] = epoch;
-                m.slot_ref[sl] = 1;
             } else if (sl == -1 && atomicCAS(&m.page_table[b], -1, -2) == -1) {
                 const int idx = atomicAdd(&s_nmiss, 1);
                 if (idx < (int) m.n_slots) m.miss_block[idx] = b;
@@ -138,11 +143,11 @@ __device__ void resolve_block(const KvStreamMap& m, const int32_t* __restrict__ 
     if (lookups > 0) atomicAdd(&s_lookups, lookups);   // most threads see none: skip the shared atomic
     __syncthreads();
     // 2. one victim per miss: a clock sweep from the hand. A slot this call uses (stamp == epoch) is never taken;
-    //    a referenced one loses its bit as the hand passes it and is taken on the next pass.
+    //    a referenced one loses a count as the hand passes it and is taken once it has none.
     const int raw_need = s_nmiss, n = (int) m.n_slots;
     const int need = raw_need < n ? raw_need : n;
     int hand = m.ctl[1], got = 0;
-    for (int scanned = 0; got < need && scanned < 3 * n; scanned += RT) {
+    for (int scanned = 0; got < need && scanned < (max_ref + 2) * n; scanned += RT) {
         const int j = (int) (((long long) hand + threadIdx.x) % n);
         const bool mine = m.slot_stamp[j] == epoch;
         const bool cand = !mine && (m.slot_block[j] < 0 || m.slot_ref[j] == 0);
@@ -157,8 +162,8 @@ __device__ void resolve_block(const KvStreamMap& m, const int32_t* __restrict__ 
         if (cand && rank < want) {
             m.miss_slot[got + rank] = j;
             m.slot_stamp[j] = epoch;   // taken: a sweep that wraps around must not take it twice
-        } else if (threadIdx.x < cut && !mine) {
-            m.slot_ref[j] = 0;
+        } else if (threadIdx.x < cut && !mine && m.slot_ref[j] > 0) {
+            m.slot_ref[j] -= 1;
         }
         got += total < want ? total : want;
         hand = (int) (((long long) hand + cut) % n);
@@ -214,7 +219,7 @@ __global__ void copy_kernel(KvStreamMap m, Runs r) { copy_misses(m, r, blockIdx.
 __global__ void __launch_bounds__(RT) resolve_sealed_kernel(KvHostPools host, const int32_t* __restrict__ ids,
                                                             const int32_t* __restrict__ steps, int n_q, int cap,
                                                             int sink_cells) {
-    resolve_block(host.cache, ids, steps, n_q, cap, seal::BLOCK, sink_cells, *host.sealed);
+    resolve_block(host.cache, ids, steps, n_q, cap, seal::BLOCK, sink_cells, *host.sealed, SEALED_MAX_REF);
 }
 
 // Block j: segment j's rows resolve into its slot's map.  A segment without a slot or rows, or a resident slot (null
@@ -255,7 +260,7 @@ __global__ void __launch_bounds__(RT) resolve_sealed_seg_kernel(QsaSegTable t, c
     if (!sealed_seg(t, blockIdx.x, sg)) return;
     const KvHostPools& host = t.slots[sg.slot].host;
     resolve_block(host.cache, ids + (long long) sg.first * cap, steps + (long long) sg.first * kStepCount, sg.len, cap,
-                  seal::BLOCK, host.sink_blocks * page_size, *host.sealed);
+                  seal::BLOCK, host.sink_blocks * page_size, *host.sealed, SEALED_MAX_REF);
 }
 
 __global__ void copy_sealed_seg_kernel(QsaSegTable t) {
