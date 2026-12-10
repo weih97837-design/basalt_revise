@@ -6,7 +6,8 @@
 > **Densillion is for Windows with Qwen4 only, on one GPU.** It supports Windows x64, the Qwen4-35B-A3B model and an NVIDIA
 > Blackwell GPU. Multiple GPUs are not supported. It runs no other model, and there is no Linux or macOS version. The source tree still holds code, and `docs/` still
 > holds pages, for other models and platforms from the project it was forked from: none of that is in the releases,
-> tested or supported here. Use the [manual](manual/running.md) instead.
+> tested or supported here. Use the [manual](manual/running.md) instead. The code keeps the upstream project's name,
+> `basalt` (namespaces, `include/basalt`), and its history, so that fixes from upstream can still be merged.
 
 Densillion runs Qwen4-35B-A3B on one NVIDIA Blackwell GPU (compute capability 12.0, such as the RTX 5090) under Windows x64.
 The experts that do not fit in VRAM stay in system RAM, and so do QuarkKV's compressed KV blocks. The server speaks the
@@ -19,10 +20,10 @@ OpenAI and Anthropic APIs and has a web page that shows requests, slots, hardwar
   </picture>
 </p>
 
-## QuarkKV against an NVFP4 KV cache
+## QuarkKV against an NVFP4 KV cache (measured with v0.8.3)
 
 Both columns are formats of the **KV cache**; the model weights are NVFP4 either way. Measured on an RTX 5090 with
-40,000-token documents, one English and one Chinese.
+40,000-token documents, one English and one Chinese, with v0.8.3; what changed since is below the table.
 
 | | NVFP4 KV | QuarkKV |
 |---|---:|---:|
@@ -42,9 +43,12 @@ the memory. The NVFP4 column also carries
 whatever differs between its kernels and the reference's. A release offers QuarkKV only; the NVFP4 column and the
 reference were measured with a test build.
 
-This table was measured with v0.8.3. Since v0.8.4 the indexer's keys are FP8: KV and keys take about 4.2 KB a token. Since v0.8.5
-the compressed blocks are in system RAM by default (below), and VRAM keeps about 1.2 KB a token (the indexer's
-keys and the position tables) besides a cache of the blocks.
+Since then:
+
+- **v0.8.4**: the indexer's keys are FP8, so the KV and its keys take about 4.2 KB a token. Quality on the same
+  documents is within noise of v0.8.3.
+- **v0.8.5**: the compressed blocks are in system RAM by default (below). VRAM keeps about 1.2 KB a token (the
+  indexer's keys and the position tables) and a cache of the most used blocks. The output is the same.
 
 ## What it does
 
