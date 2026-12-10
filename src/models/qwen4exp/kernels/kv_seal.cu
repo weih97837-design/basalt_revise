@@ -180,7 +180,7 @@ bool g_unsealed = false;   // kv_seal_set_unsealed
 int g_lag = 0;             // kv_seal_set_lag (0: kKvSealLag)
 bool g_host_store = false; // kv_seal_set_host_store
 int g_cache_blocks = 0;
-int g_cache_shift = 2;     // kv_seal_set_cache_shift: a quarter of the sealed blocks past the floor
+int g_cache_shift = -1;    // kv_seal_set_cache_shift: off (a test build's BASALT_QUARK_CACHE_GROW=2 adds a quarter)
 std::string g_layers, g_capture;
 
 }  // namespace

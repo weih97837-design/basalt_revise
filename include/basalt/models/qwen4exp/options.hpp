@@ -31,7 +31,7 @@ struct Options : CommonOptions {
     std::string dump_routing;
     bool no_capture = false;          // run the layers directly instead of replaying graphs
     bool no_pool = false;             // skip the CPU expert pool: the GPU-only floor
-    /// --kv-ram: QuarkKV's coded blocks in pinned RAM, read over PCIe (kv_seal.hpp); --kv-ram-cache N: the blocks a layer
+    /// --kv-ram (experimental): QuarkKV's coded blocks in pinned RAM, read over PCIe (kv_seal.hpp); --kv-ram-cache N: the blocks a layer
     /// and a sequence keeps in VRAM (0: none)
     bool kv_ram = false;
     int64_t kv_ram_cache = 1024;
