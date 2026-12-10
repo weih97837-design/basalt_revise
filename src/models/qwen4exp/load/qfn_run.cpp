@@ -313,6 +313,16 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
             basalt::kernels::kv_seal_set_lag((int) lag);
             basalt::log::warn("basalt generate", "measurement mode: the newest %ld cells stay in FP16 before QuarkKV seals them", lag);
         }
+        if (o.kv_ram) {
+            if (o.kv_ram_cache < 0 || o.kv_ram_cache > 262144) {
+                basalt::log::error("basalt generate", "--kv-ram-cache is a block count from 0 to 262144 (got %lld)",
+                                   (long long) o.kv_ram_cache);
+                return 2;
+            }
+            basalt::kernels::kv_seal_set_host_store((int) o.kv_ram_cache);
+            basalt::log::info("basalt generate", "QuarkKV's coded blocks in system RAM, %lld blocks a layer and sequence "
+                              "cached in VRAM", (long long) o.kv_ram_cache);
+        }
         const char* host = cli::kv_test_build() ? std::getenv("BASALT_QUARK_HOST") : nullptr;
         if (host != nullptr && std::string(host) == "1") {
             // the coded store in pinned host memory (kv_seal.hpp), with this many seal blocks a layer cached in VRAM
@@ -362,6 +372,10 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
                               quark_format >> 4, quark_format & 15, key_signs ? "on" : "off");
     }
     basalt::core::qsa_set_kv_quark(quark_format, key_signs);
+    if (o.kv_ram && !quark) {
+        basalt::log::error("basalt generate", "--kv-ram keeps QuarkKV's blocks in RAM: it needs --kv quark");
+        return 2;
+    }
     if (quark) {
         // the sealed blocks are not copied between cards yet: no layer split
         if (split_mode) {
