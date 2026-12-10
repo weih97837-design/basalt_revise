@@ -27,6 +27,7 @@ endif()
 option(BUILD_TESTING "Build the tests and parity programs" OFF)
 # Pre-releases: --kv also takes the formats QuarkKV is measured against, and BASALT_QUARK_BITS / BASALT_QUARK_SIGNS work.
 option(DENSILLION_KV_TEST "K/V measurement build: the other --kv formats and QuarkKV's measurement switches" OFF)
+option(BASALT_IDX_FP8 "qwen4exp: the indexer's pooled keys stored as FP8 (E4M3), half the FP16 memory" ${DENSILLION_KV_TEST})
 option(BASALT_BUILD_BENCH "Build microbenchmark executables when BUILD_TESTING is ON" OFF)
 # Covers the project's own C++ and CUDA sources only; off by default so a newer compiler's new warning cannot break a user build.
 option(WERROR "Treat compiler warnings as errors" OFF)
@@ -36,6 +37,9 @@ option(PEER_ADA "Compile peer kernels for sm_89 (Ada) in addition to sm_120" OFF
 option(BASALT_NVTX "NVTX ranges and marks in domain basalt (header-only, no cost without a tool attached)" ON)
 # The define and the include stay global on purpose: trace.hpp's inline Scope/mark must compile the same in every
 # translation unit. A CUDA toolkit installed without its nvtx3 headers builds with NVTX off.
+if(BASALT_IDX_FP8)   # global: the pooled keys' type (idx_key.hpp) must be the same in every translation unit
+  add_compile_definitions(BASALT_IDX_FP8=1)
+endif()
 if(BASALT_NVTX)
   find_path(BASALT_NVTX_INCLUDE_DIR nvtx3/nvToolsExt.h HINTS ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES} NO_DEFAULT_PATH)
   if(BASALT_NVTX_INCLUDE_DIR)

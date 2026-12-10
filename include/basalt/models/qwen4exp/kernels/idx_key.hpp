@@ -1,8 +1,9 @@
 // include/basalt/models/qwen4exp/kernels/idx_key.hpp - how a pooled indexer key is stored.
 //
 // The pooled keys (one row of idx_dim values for every idx_block cells of every QSA layer) and the spare row that is
-// copied among them are IEEE binary16, half the size of the FP32 they are computed in. A struct, so that a kernel
-// cannot read or write one as a float by accident.
+// copied among them are IEEE binary16, half the size of the FP32 they are computed in, or FP8 (E4M3, no scale), a
+// quarter of it, when built with BASALT_IDX_FP8 (the default of a test build). A struct, so that a kernel cannot read
+// or write one as a float by accident.
 #pragma once
 
 #include <cstdint>
@@ -16,7 +17,11 @@
 namespace basalt::kernels {
 
 struct IdxKey {
+#if defined(BASALT_IDX_FP8)
+    uint8_t bits;
+#else
     uint16_t bits;
+#endif
 };
 
 #ifdef __CUDACC__
@@ -41,6 +46,29 @@ __device__ __forceinline__ float idx_quant_round(float v) {
     return s > 0.0f ? fminf(fmaxf(rintf(v / s), -127.0f), 127.0f) * s : 0.0f;
 }
 
+#if defined(BASALT_IDX_FP8)
+__device__ __forceinline__ float key_load(const IdxKey* p) {
+    return __half2float(__half(__nv_cvt_fp8_to_halfraw(p->bits, __NV_E4M3)));
+}
+
+__device__ __forceinline__ float4 key_unpack4(uint32_t v) {   // the first value in the low byte
+    const __half2 a(__nv_cvt_fp8x2_to_halfraw2((__nv_fp8x2_storage_t) (v & 0xffffu), __NV_E4M3));
+    const __half2 b(__nv_cvt_fp8x2_to_halfraw2((__nv_fp8x2_storage_t) (v >> 16), __NV_E4M3));
+    const float2 x = __half22float2(a), y = __half22float2(b);
+    return make_float4(x.x, x.y, y.x, y.y);
+}
+
+/// Four values from `p`, which is 4-byte aligned.
+__device__ __forceinline__ float4 key_load4(const IdxKey* p) { return key_unpack4(*reinterpret_cast<const uint32_t*>(p)); }
+__device__ __forceinline__ float4 key_ldg4(const IdxKey* p) {
+    return key_unpack4(__ldg(reinterpret_cast<const uint32_t*>(p)));
+}
+
+__device__ __forceinline__ void key_store(IdxKey* p, float v) {
+    if (c_idx_quant != 0) v = idx_quant_round(v);
+    p->bits = __nv_cvt_float_to_fp8(v, __NV_SATFINITE, __NV_E4M3);
+}
+#else
 __device__ __forceinline__ float key_load(const IdxKey* p) { return __half2float(__ushort_as_half(p->bits)); }
 
 __device__ __forceinline__ float4 key_unpack4(uint2 v) {
@@ -59,6 +87,7 @@ __device__ __forceinline__ void key_store(IdxKey* p, float v) {
     if (c_idx_quant != 0) v = idx_quant_round(v);
     p->bits = __half_as_ushort(__float2half_rn(v));
 }
+#endif   // BASALT_IDX_FP8
 #endif
 
 }  // namespace basalt::kernels
