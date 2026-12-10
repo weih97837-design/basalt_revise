@@ -4,6 +4,7 @@
 
 #include "qfn_engine.hpp"
 
+#include "basalt/models/qwen4exp/kernels/idx_key.hpp"
 #include "basalt/models/qwen4exp/kernels/idx_quant.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_seal.hpp"
 #include "basalt/models/qwen4exp/kernels/router_top10.hpp"
@@ -75,9 +76,10 @@ public:
     int64_t disk_row_cells() const override { return basalt::kernels::qsa_real_shapes().idx_block; }
     std::string disk_identity_words() const override {   // sealed K/V of other widths or signs is other K/V
         // more routed experts a token (BASALT_MOE_TOPK, a test build) is another model's hidden states: its cells and states are its own
-        const std::string moe = basalt::kernels::moe_extra_k() <= 0 ? std::string()
+        std::string moe = basalt::kernels::moe_extra_k() <= 0 ? std::string()
             : "moe_topk " + std::to_string(basalt::kernels::moe_extra_k()) +
               (basalt::kernels::moe_extra_lambda() >= 0.0f ? " lambda " + std::to_string(basalt::kernels::moe_extra_lambda()) : "");
+        if (sizeof(basalt::kernels::IdxKey) == 1) moe += moe.empty() ? "idx_fp8" : " idx_fp8";   // the pooled keys' bytes
         const int f = basalt::core::qsa_kv_quark();
         if (f == 0) return moe;
         const std::string& layers = basalt::kernels::kv_seal_layers();   // measurements: each layer's own width

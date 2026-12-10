@@ -8,6 +8,7 @@
 #include "basalt/models/qwen4exp/decode/session.hpp"
 #include "basalt/core/staged_copy.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_k8v5.hpp"
+#include "basalt/models/qwen4exp/kernels/idx_key.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_q4.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_q8.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa.hpp"
@@ -79,7 +80,7 @@ std::vector<Arr> arrays(const QsaState& st, const ModelGeometry& g) {
              {h ? st.host.k_scale : st.k_scale, scale, 0, 0}, {h ? st.host.v_scale : st.v_scale, scale, 0, 0}};
     else v = {{h ? st.host.k_pool : st.k_pool, code * 2, 0, 0}, {h ? st.host.v_pool : st.v_pool, code * 2, 0, 0}};
     for (Arr& a : v) { a.bytes = a.page * n; a.stride = a.page * mul; }
-    const uint64_t row = (uint64_t) g.idx_key_dim * 2;   // a key row (FP16); the tail's rows are FP32
+    const uint64_t row = (uint64_t) g.idx_key_dim * sizeof(basalt::kernels::IdxKey);   // a key row (FP16, or FP8); the tail's rows are FP32
     v.push_back({st.idx_pooled, row, row * (uint64_t) st.idx_pooled_rows, (uint64_t) st.idx_pooled_stride * 2});   // "page": one pooled row
     v.push_back({st.idx_tail, 0, (uint64_t) (s.idx_block - 1) * g.idx_key_dim * 4, 0});
     v.push_back({st.idx_dead, 0, row, 0});

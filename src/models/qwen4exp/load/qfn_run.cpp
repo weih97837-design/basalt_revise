@@ -13,6 +13,7 @@
 #include "basalt/kernels/cpu/exl3_cpu.hpp"
 #include "basalt/kernels/exl3_kernels.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
+#include "basalt/models/qwen4exp/kernels/idx_key.hpp"
 #include "basalt/models/qwen4exp/kernels/idx_quant.hpp"
 #include "basalt/models/qwen4exp/kernels/router_top10.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_seal.hpp"
@@ -522,6 +523,7 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     context.rope_cfg = &rope_cfg;
     context.err = &err;
     context.main_link_gbps = &main_link_gbps;
+    if (sizeof(basalt::kernels::IdxKey) == 1) basalt::log::warn("basalt generate", "measurement build: the indexer's pooled keys are stored as FP8");
     {
         // a test build's experiment, not in the help: more routed experts a token than the model asks for (model.cpp applies it
         // after the model's own count is known), and with a lambda the model's own picks keep their weights and the extra
