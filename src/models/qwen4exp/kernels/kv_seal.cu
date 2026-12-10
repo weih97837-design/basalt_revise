@@ -191,6 +191,7 @@ void kv_seal_set_host_store(int cache_blocks) {
     g_host_store = true;
     g_cache_blocks = cache_blocks;
 }
+void kv_seal_clear_host_store() { g_host_store = false; }
 bool kv_seal_host_store() { return g_host_store; }
 void kv_seal_set_cache_shift(int shift) { g_cache_shift = shift; }
 int kv_seal_cache_shift() { return g_cache_shift; }

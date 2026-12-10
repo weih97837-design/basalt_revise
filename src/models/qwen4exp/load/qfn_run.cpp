@@ -17,6 +17,8 @@
 #include "basalt/models/qwen4exp/kernels/idx_quant.hpp"
 #include "basalt/models/qwen4exp/kernels/router_top10.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_seal.hpp"
+#include "basalt/models/qwen4exp/decode/layout.hpp"
+#include "basalt/platform/memory.hpp"
 #include "basalt/models/qwen4exp/kernels/seal.hpp"
 #include "basalt/models/qwen4exp/kernels/seal_codec.hpp"
 #include "basalt/platform/compiler.hpp"
@@ -313,18 +315,23 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
             basalt::kernels::kv_seal_set_lag((int) lag);
             basalt::log::warn("basalt generate", "measurement mode: the newest %ld cells stay in FP16 before QuarkKV seals them", lag);
         }
-        if (o.kv_ram) {
+        if (o.kv_ram) {   // (the room in RAM is checked once the geometry is read, below)
             if (o.kv_ram_cache < 0 || o.kv_ram_cache > 262144) {
                 basalt::log::error("basalt generate", "--kv-ram-cache is a block count from 0 to 262144 (got %lld)",
                                    (long long) o.kv_ram_cache);
                 return 2;
             }
             basalt::kernels::kv_seal_set_host_store((int) o.kv_ram_cache);
-            basalt::log::info("basalt generate", "QuarkKV's coded blocks in system RAM, %lld blocks a layer and sequence "
-                              "cached in VRAM", (long long) o.kv_ram_cache);
+            if (o.kv_ram_grow) {
+                basalt::kernels::kv_seal_set_cache_shift(2);
+                basalt::log::warn("basalt generate", "experimental: --kv-ram-grow, the VRAM cache grows with the conversation");
+            }
         }
         const char* host = cli::kv_test_build() ? std::getenv("BASALT_QUARK_HOST") : nullptr;
-        if (host != nullptr && std::string(host) == "1") {
+        if (host != nullptr && std::string(host) == "0") {
+            basalt::kernels::kv_seal_clear_host_store();
+            basalt::log::warn("basalt generate", "measurement mode: QuarkKV's coded store in VRAM");
+        } else if (host != nullptr && std::string(host) == "1") {
             // the coded store in pinned host memory (kv_seal.hpp), with this many seal blocks a layer cached in VRAM
             const char* cache = std::getenv("BASALT_QUARK_CACHE");
             long blocks = 1024;
@@ -382,10 +389,6 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
                               quark_format >> 4, quark_format & 15, key_signs ? "on" : "off");
     }
     basalt::core::qsa_set_kv_quark(quark_format, key_signs);
-    if (o.kv_ram && !quark) {
-        basalt::log::error("basalt generate", "--kv-ram keeps QuarkKV's blocks in RAM: it needs --kv quark");
-        return 2;
-    }
     if (quark) {
         // the sealed blocks are not copied between cards yet: no layer split
         if (split_mode) {
@@ -439,6 +442,29 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
             select_shape(g0);
         } catch (const std::exception& e) {
             return fatal_start_error(o.model + ": " + e.what());
+        }
+        if (quark && basalt::kernels::kv_seal_host_store()) {
+            // QuarkKV's coded blocks in pinned RAM: every slot's whole context, held from the start. Without room for it
+            // and as much again for the rest of the machine, they stay in VRAM.
+            basalt::kernels::QsaShapes s = basalt::kernels::qsa_real_shapes();
+            s.n_head_kv = g0.n_head_kv;
+            s.head_dim = g0.head_dim;
+            int64_t layers = 0;
+            for (int64_t l = 0; l < g0.n_layers; ++l) layers += basalt::core::is_qsa_layer(g0, l) ? 1 : 0;
+            const uint64_t need = (uint64_t) layers * (uint64_t) std::max(o.batch, 1) *
+                                  basalt::kernels::kv_seal_store_bytes(s, quark_format, o.max_context);
+            bool known = false;
+            const uint64_t budget = basalt::platform::ram_budget(&known, true);
+            if (known && need > budget / 2) {
+                basalt::kernels::kv_seal_clear_host_store();
+                basalt::log::warn("basalt generate", "QuarkKV stays in VRAM: its blocks in RAM would pin %.1f GiB of the "
+                                  "%.1f GiB free (lower --max-context or --max-running, or --no-kv-ram to silence this)",
+                                  (double) need / 1073741824.0, (double) budget / 1073741824.0);
+            } else {
+                basalt::log::info("basalt generate", "QuarkKV's coded blocks in system RAM (%.1f GiB pinned at most), %d "
+                                  "blocks a layer and sequence cached in VRAM", (double) need / 1073741824.0,
+                                  basalt::kernels::kv_seal_cache_blocks());
+            }
         }
         if (g0.dense()) {   // no experts: an empty layout, and none of the checks and the report below
             basalt::kernels::cpu::expert_layout_none(g0.n_layers);

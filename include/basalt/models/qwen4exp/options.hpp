@@ -31,10 +31,12 @@ struct Options : CommonOptions {
     std::string dump_routing;
     bool no_capture = false;          // run the layers directly instead of replaying graphs
     bool no_pool = false;             // skip the CPU expert pool: the GPU-only floor
-    /// --kv-ram (experimental): QuarkKV's coded blocks in pinned RAM, read over PCIe (kv_seal.hpp); --kv-ram-cache N: the blocks a layer
-    /// and a sequence keeps in VRAM (0: none)
-    bool kv_ram = false;
+    /// --kv quark: the coded blocks in pinned RAM, read over PCIe (kv_seal.hpp), unless --no-kv-ram or the RAM has no
+    /// room; --kv-ram-cache N: the blocks a layer and a sequence keeps in VRAM (0: none); --kv-ram-grow (experimental):
+    /// that cache grows by a quarter of the sequence's sealed blocks
+    bool kv_ram = true;
     int64_t kv_ram_cache = 1024;
+    bool kv_ram_grow = false;
     /// Per-stage CUDA-event timings inside the layer halves.  `--no-capture` only: an event recorded inside a
     /// stream capture is silently dropped, so the captured path cannot carry this.
     bool stage_timing = false;
