@@ -41,6 +41,9 @@ struct QsaAttnPools {
     int64_t seal_stride = 0;                ///< KvHostPools::store_stride
     const int32_t* seal_sealed = nullptr;   ///< (1,) the first cell not yet sealed
     const float* seal_codebook = nullptr;
+    /// KvHostPools::cache: seal block -> VRAM slot (-1: read `seal_store`), slots `seal_stride` bytes apart. Null: none.
+    const int32_t* seal_map = nullptr;
+    const uint8_t* seal_cache = nullptr;
 };
 
 /// Scratch floats for `cap` selected cells: partial accumulators, maxima and sums.

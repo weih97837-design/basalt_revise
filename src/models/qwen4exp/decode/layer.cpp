@@ -44,6 +44,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <set>
 #include <tuple>
 #include <vector>
 #include "basalt/log.hpp"
@@ -521,6 +522,22 @@ int32_t* identity_page_table(int64_t pages, int64_t mul) {
 uint64_t kv_seal_state_bytes(const QsaShapes& s, int format) {
     return basalt::kernels::seal::CODEBOOK * 4 + 16 + basalt::kernels::kv_seal_scratch_bytes(s, format, 1) + 4 * 16;
 }
+// The coded blocks of a layer, and the VRAM a host store's cache takes (map, slot arrays, pool).
+uint64_t kv_seal_blocks_of(const QsaShapes& s, int format, int64_t max_cells) {
+    return basalt::kernels::kv_seal_store_bytes(s, format, max_cells) /
+           ((uint64_t) s.n_head_kv * basalt::kernels::seal::head_bytes(format));
+}
+uint64_t kv_seal_cache_slots() {
+    const int n = basalt::kernels::kv_seal_cache_blocks();
+    return n <= 0 ? 0 : (uint64_t) std::max<int64_t>(n, basalt::kernels::kKvStreamMinSlots);
+}
+uint64_t kv_seal_cache_state_bytes(const QsaShapes& s, int format, int64_t max_cells) {
+    const uint64_t slots = kv_seal_cache_slots();
+    if (slots == 0) return 0;
+    return kv_seal_blocks_of(s, format, max_cells) * 4 +
+           basalt::kernels::kv_stream_map_bytes((int64_t) slots) +
+           slots * s.n_head_kv * basalt::kernels::seal::head_bytes(format) + 8 * 16;
+}
 uint64_t kv_pool_bytes(const QsaShapes& s, int64_t pages, bool k8v5, bool hybrid, bool int8) {
     if (k8v5) {   // K8V5: the rotated Q8_0 K blocks plus the rotated Q5_1 V blocks (kv_k8v5.hpp)
         const uint64_t rows = (uint64_t) pages * s.page_size * s.n_head_kv;
@@ -549,7 +566,8 @@ uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_ro
     if (p.mode == 3)
         n += (uint64_t) p.slots * s.n_head_kv * s.page_size * s.head_dim * 2 * 2 + 4 * 16 +
              kv_seal_state_bytes(s, g_kv_quark) +
-             (elastic ? 0 : basalt::kernels::kv_seal_store_bytes(s, g_kv_quark, max_cells));
+             (basalt::kernels::kv_seal_host_store() ? kv_seal_cache_state_bytes(s, g_kv_quark, max_cells)
+              : elastic ? 0 : basalt::kernels::kv_seal_store_bytes(s, g_kv_quark, max_cells));
     else if (!elastic)
         n += kv_pool_bytes(s, p.slots, g_kv_k8v5 && ring_cells <= 0, g_kv_hybrid && ring_cells <= 0,
                            g_kv_int8 || g_kv_hybrid) + 4 * 16;   // K/V pools (the VRAM slots)
@@ -624,8 +642,9 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
         const uint64_t pr = (uint64_t) s.n_head_kv * s.page_size;
         const uint64_t code = pr * s.head_dim, scale = pr * (s.head_dim / basalt::kernels::KV_Q8_GROUP) * 2;
         std::vector<uint64_t> page_bytes;
-        if (st.quark != 0) page_bytes = {seal_block / seal_pages};   // the store, a page's share of a block
-        else if (st.kv_hybrid) page_bytes = {code, scale, pr * q4_row};
+        if (st.quark != 0) {   // the store, a page's share of a block (a host store has no VRAM range)
+            if (!basalt::kernels::kv_seal_host_store()) page_bytes = {seal_block / seal_pages};
+        } else if (st.kv_hybrid) page_bytes = {code, scale, pr * q4_row};
         else if (st.kv_k8v5) page_bytes = {pr * k80_row, pr * q51_row};
         else if (st.kv_q4) page_bytes = {pr * q4_row, pr * q4_row};
         else if (st.kv_int8) page_bytes = {code, code, scale, scale};
@@ -638,7 +657,7 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
         std::vector<int> tenant(n_kv, -1);   // the array's group (index into group->page_bytes), when grouped
         std::vector<int64_t> tenant_at(n_kv, 0);
         QsaKvGroup* grp = g_kv_group;
-        if (grp != nullptr && !grp->refused && grp->layers > 0 && ring_cells <= 0) {   // (mode 0 or 3: elastic)
+        if (n_kv > 0 && grp != nullptr && !grp->refused && grp->layers > 0 && ring_cells <= 0) {   // (mode 0 or 3: elastic)
             if (grp->arena == nullptr) {
                 std::vector<uint64_t> sizes;
                 std::vector<int64_t> per;
@@ -694,7 +713,7 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
                 grp->taken = now;
             }
         }
-        const bool grouped = grp != nullptr && !grp->refused && grp->arena != nullptr && tenant[0] >= 0;
+        const bool grouped = n_kv > 0 && grp != nullptr && !grp->refused && grp->arena != nullptr && tenant[0] >= 0;
         // the indexer's pooled keys (one row per idx_block cells, two spare rows past the last block): a tenant of the
         // group's interleaved range, or this state's own; then, for the state that owns the rope table, its cos and sin rows
         const uint64_t row = (uint64_t) s.idx_dim * sizeof(basalt::kernels::IdxKey), rope_row = (uint64_t) (s.n_rot / 2) * 4;
@@ -775,7 +794,7 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
                 // lies t blocks into the j-th group of `mul` blocks, which the pages of the block's cells' range hold
                 seal_store = grp->arena->array((size_t) tenant[0]) + (uint64_t) tenant_at[0] * seal_block;
                 seal_stride = seal_block * (uint64_t) grp->mul;
-            } else {
+            } else if (n_kv > 0) {
                 seal_store = a->array(0);
             }
         } else if (st.kv_hybrid) {
@@ -863,9 +882,43 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
         st.host.quark = st.quark;
         st.host.sink_blocks = basalt::kernels::kKvSealSink / s.page_size;
         st.host.ring_blocks = (int) p.slots - st.host.sink_blocks;
-        st.host.store = elastic ? seal_store
-                                : c.take_bytes(basalt::kernels::kv_seal_store_bytes(s, st.quark, max_cells));
-        st.host.store_stride = (int64_t) seal_stride;
+        if (basalt::kernels::kv_seal_host_store()) {
+            const uint64_t bytes = basalt::kernels::kv_seal_store_bytes(s, st.quark, max_cells);
+            uint8_t* h = nullptr;
+            uint8_t* d = nullptr;
+            if (cudaHostAlloc((void**) &h, bytes, cudaHostAllocMapped | cudaHostAllocPortable) != cudaSuccess ||
+                cudaHostGetDevicePointer((void**) &d, h, 0) != cudaSuccess) {
+                if (h != nullptr) cudaFreeHost(h);
+                basalt::log::error("basalt", "QuarkKV host store: cannot pin %.2f GiB of RAM for a layer (%.2f GiB pinned "
+                                   "so far) - lower the context or the slots", (double) bytes / 1073741824.0,
+                                   (double) g_kv_host_bytes / 1073741824.0);
+                qsa_state_release(st);
+                return 0;
+            }
+            st.host_pinned = h;
+            g_kv_host_bytes += bytes;
+            st.host.store = d;
+            st.host.store_stride = (int64_t) seal_block;
+            const uint64_t slots = kv_seal_cache_slots();
+            if (slots != 0) {
+                const uint64_t blocks = kv_seal_blocks_of(s, st.quark, max_cells);
+                auto& m = st.host.cache;
+                m.n_blocks = (int64_t) blocks;
+                m.n_slots = (int64_t) slots;
+                m.page_table = c.take<int32_t>(blocks);
+                m.slot_block = c.take<int32_t>(slots);
+                m.slot_stamp = c.take<int32_t>(slots);
+                m.slot_ref = c.take<int32_t>(slots);
+                m.miss_block = c.take<int32_t>(slots);
+                m.miss_slot = c.take<int32_t>(slots);
+                m.ctl = c.take<int32_t>((uint64_t) basalt::kernels::kKvCtlInts);
+                st.host.cache_pool = c.take_bytes(slots * seal_block);
+            }
+        } else {
+            st.host.store = elastic ? seal_store
+                                    : c.take_bytes(basalt::kernels::kv_seal_store_bytes(s, st.quark, max_cells));
+            st.host.store_stride = (int64_t) seal_stride;
+        }
         st.host.sealed = c.take<int32_t>(1);
         st.host.codebook = c.take<float>(basalt::kernels::seal::CODEBOOK);
         st.seal_scratch = c.take_bytes(basalt::kernels::kv_seal_scratch_bytes(s, st.quark, 1));
@@ -1010,6 +1063,24 @@ void qsa_state_zero(const QsaState& st, const ModelGeometry& g, void* stream) {
     if (st.kv_mode == 3) {
         qsa_seal_tables(st, stream);
         basalt::kernels::kv_seal_reset(st.host, stream);
+        if (st.host.cache.page_table != nullptr) {
+            // the hit rate of the conversation that ends here (a test measurement). A state's first zero comes before
+            // its counters were ever written, so only a map zeroed before is read.
+            static std::mutex mu;
+            static std::set<const int32_t*> zeroed;
+            bool counted;
+            {
+                const std::lock_guard<std::mutex> lock(mu);
+                counted = !zeroed.insert(st.host.cache.ctl).second;
+            }
+            basalt::kernels::KvStreamCounters n;
+            if (counted) n = basalt::kernels::kv_stream_counters(st.host.cache);
+            if (n.calls > 0)
+                basalt::log::info("basalt", "QuarkKV cache: %llu block lookups, %llu read from RAM, %llu calls",
+                                  (unsigned long long) n.lookups, (unsigned long long) n.misses,
+                                  (unsigned long long) n.calls);
+            basalt::kernels::kv_stream_reset(st.host.cache, stream);
+        }
     }
     cudaMemsetAsync(st.idx_tail, 0, (size_t) (s.idx_block - 1) * s.idx_dim * 4, cs);
     cudaMemsetAsync(st.idx_dead, 0, (size_t) s.idx_dim * sizeof(basalt::kernels::IdxKey), cs);
@@ -1192,12 +1263,18 @@ basalt::kernels::QsaAttnPools qsa_attn_pools(const QsaState& st) {
         pools.seal_stride = st.host.store_stride;
         pools.seal_sealed = st.host.sealed;
         pools.seal_codebook = st.host.codebook;
+        pools.seal_map = st.host.cache.page_table;
+        pools.seal_cache = st.host.cache_pool;
     }
     return pools;
 }
 
 void qsa_kv_resolve(const QsaState& st, const ModelGeometry& g, const int32_t* ids, const int32_t* steps, int64_t n_q,
                     int64_t cap, void* stream) {
+    if (st.kv_mode == 3) {
+        basalt::kernels::kv_seal_cache_resolve(st.host, ids, steps, n_q, cap, qsa_shapes(g), stream);
+        return;
+    }
     if (st.kv_mode != 1) return;
     basalt::kernels::kv_stream_resolve(st.map, qsa_attn_pools(st), st.host, qsa_kv_format(st), ids, steps, n_q, cap,
                                        qsa_shapes(g), stream);

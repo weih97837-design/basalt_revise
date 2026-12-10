@@ -26,6 +26,11 @@ inline constexpr int kKvSealLag = 208;    ///< a block is sealed once it ends th
 /// defaults (kKvSealRing - kKvSealLag), rounded up to a multiple of 128 cells.  A larger lag costs the ring's FP16 cells
 /// (2 KB a cell over the 10 QSA layers' two heads: 1,024 cells of lag is about 18 MB more a sequence) and the attention
 /// reads them as FP16 instead of sealed.
+/// Keep the coded store in pinned host memory, with `cache_blocks` seal blocks a layer cached in VRAM (0: none, every
+/// read goes over PCIe). Set before any state is created.
+void kv_seal_set_host_store(int cache_blocks);
+bool kv_seal_host_store();
+int kv_seal_cache_blocks();
 void kv_seal_set_lag(int lag);
 int kv_seal_lag();
 int kv_seal_ring();

@@ -5,6 +5,7 @@
 #include "basalt/models/qwen4exp/kernels/kv_q4.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_q8.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa_seg.hpp"
+#include "basalt/models/qwen4exp/kernels/seal_codec.hpp"
 
 #include <cuda_runtime.h>
 
@@ -105,7 +106,7 @@ __device__ int block_scan(int v, int* warp_sums, int& total) {
 
 // One map's resolve by the whole block (RT threads): resolve_kernel's body, and each block's of resolve_seg_kernel.
 __device__ void resolve_block(const KvStreamMap& m, const int32_t* __restrict__ ids, const int32_t* __restrict__ steps,
-                              int n_q, int cap, int page_size) {
+                              int n_q, int cap, int page_size, int first = 0, int limit = 0x7fffffff) {
     __shared__ int s_nmiss, s_lookups, s_cut;
     __shared__ int warp_sums[32];
     const int epoch = m.ctl[0] + 1;
@@ -117,8 +118,11 @@ __device__ void resolve_block(const KvStreamMap& m, const int32_t* __restrict__ 
         const int width = steps[q * kStepCount + kStepWidth];
         const int32_t* qi = ids + (long long) q * cap;
         for (int i = threadIdx.x; i < width; i += RT) {
-            const int b = qi[i] / page_size;
-            if (i > 0 && qi[i - 1] / page_size == b) continue;   // ids are ascending: one lookup per block
+            const int cell = qi[i];
+            if (cell < first || cell >= limit) continue;   // (a sealed cache: only the coded cells have blocks)
+            const int b = (cell - first) / page_size;
+            // ids are ascending: one lookup per block
+            if (i > 0 && qi[i - 1] >= first && (qi[i - 1] - first) / page_size == b) continue;
             ++lookups;
             const int sl = m.page_table[b];
             if (sl >= 0) {
@@ -167,7 +171,7 @@ __device__ void resolve_block(const KvStreamMap& m, const int32_t* __restrict__ 
         if (k >= placed) { m.page_table[b] = -1; continue; }   // overflow: never happens with a legal n_slots
         const int sl = m.miss_slot[k];
         const int old = m.slot_block[sl];
-        if (old >= 0) m.page_table[old] = -1;
+        if (old >= 0 && m.page_table[old] == sl) m.page_table[old] = -1;
         m.slot_block[sl] = b;
         m.slot_stamp[sl] = epoch;
         m.slot_ref[sl] = 1;
@@ -205,6 +209,13 @@ __device__ void copy_misses(const KvStreamMap& m, const Runs& r, int blk, int nb
 }
 
 __global__ void copy_kernel(KvStreamMap m, Runs r) { copy_misses(m, r, blockIdx.x, gridDim.x); }
+
+// The sealed cache's resolve: the blocks of the selected cells in [sink, *sealed).
+__global__ void __launch_bounds__(RT) resolve_sealed_kernel(KvHostPools host, const int32_t* __restrict__ ids,
+                                                            const int32_t* __restrict__ steps, int n_q, int cap,
+                                                            int sink_cells) {
+    resolve_block(host.cache, ids, steps, n_q, cap, seal::BLOCK, sink_cells, *host.sealed);
+}
 
 // Block j: segment j's rows resolve into its slot's map.  A segment without a slot or rows, or a resident slot (null
 // map), does nothing.  The segments name distinct slots, so no two blocks touch one map.
@@ -295,6 +306,21 @@ void kv_stream_resolve_seg(const QsaSegTable& t, const int32_t* ids, const int32
     check("resolve seg");
     copy_seg_kernel<<<dim3(96, (unsigned) t.n_seg), 128, 0, (cudaStream_t) stream>>>(t, s);
     check("copy seg");
+}
+
+void kv_seal_cache_resolve(const KvHostPools& host, const int32_t* ids, const int32_t* steps, int64_t n_q, int64_t cap,
+                           const QsaShapes& s, void* stream) {
+    if (n_q <= 0 || host.cache.page_table == nullptr) return;
+    resolve_sealed_kernel<<<1, RT, 0, (cudaStream_t) stream>>>(host, ids, steps, (int) n_q, (int) cap,
+                                                              host.sink_blocks * (int) s.page_size);
+    check("resolve sealed");
+    Runs r{};
+    r.src[0] = host.store;
+    r.dst[0] = host.cache_pool;
+    r.len[0] = (int) host.store_stride;   // a host store's blocks lie end to end
+    r.n = 1;
+    copy_kernel<<<96, 128, 0, (cudaStream_t) stream>>>(host.cache, r);
+    check("copy sealed");
 }
 
 void kv_ring_table(int32_t* page_table, int64_t n_blocks, int64_t n_slots, void* stream) {

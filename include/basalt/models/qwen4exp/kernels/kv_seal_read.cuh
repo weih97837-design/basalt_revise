@@ -34,7 +34,13 @@ __device__ __forceinline__ void seal_load(const QsaAttnPools& p, bool value, lon
     const int b = value ? seal::value_bits(p.quark) : seal::key_bits(p.quark);
     const int rel = cell - p.seal_sink_pages * page_size;
     const int t = rel % seal::BLOCK;
-    const uint8_t* blk = p.seal_store + (size_t) (rel / seal::BLOCK) * (size_t) p.seal_stride +
+    const int sb = rel / seal::BLOCK;
+    const uint8_t* base = p.seal_store + (size_t) sb * (size_t) p.seal_stride;
+    if (p.seal_map != nullptr) {
+        const int slot_at = __ldg(p.seal_map + sb);
+        if (slot_at >= 0) base = p.seal_cache + (size_t) slot_at * (size_t) p.seal_stride;
+    }
+    const uint8_t* blk = base +
                          (value ? (size_t) kv_heads * seal::key_bytes(p.quark) + (size_t) kvh * seal::value_bytes(p.quark)
                                 : (size_t) kvh * seal::key_bytes(p.quark));
     const int cbn = seal::code_bytes(b), words = cbn / 4;

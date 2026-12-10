@@ -111,7 +111,11 @@ __global__ void step_finish_kernel(QsaSegTable t, KvHostPools host, int heads, S
     uint8_t* dst = host.store + (size_t) ((first - kKvSealSink) / seal::BLOCK) * (size_t) host.store_stride;
     for (int i = threadIdx.x; i < kb + vb; i += blockDim.x) dst[i] = i < kb ? keys[i] : values[i - kb];
     __syncthreads();
-    if (threadIdx.x == 0) *host.sealed = first + seal::BLOCK;   // after the codes: a reader takes them from here on
+    if (threadIdx.x == 0) {
+        // a cached copy of this block (a rewound sequence seals it anew) is stale
+        if (host.cache.page_table != nullptr) host.cache.page_table[(first - kKvSealSink) / seal::BLOCK] = -1;
+        *host.sealed = first + seal::BLOCK;   // after the codes: a reader takes them from here on
+    }
 }
 
 // the stage: block (logical page) blockIdx.x, its K and V rows, 32 pieces of 8 values each
@@ -174,12 +178,20 @@ void step_launch(const QsaSegTable& t, const KvHostPools& host, int n_seg, const
 
 bool g_unsealed = false;   // kv_seal_set_unsealed
 int g_lag = 0;             // kv_seal_set_lag (0: kKvSealLag)
+bool g_host_store = false; // kv_seal_set_host_store
+int g_cache_blocks = 0;
 std::string g_layers, g_capture;
 
 }  // namespace
 
 void kv_seal_set_unsealed(bool unsealed) { g_unsealed = unsealed; }
 void kv_seal_set_lag(int lag) { g_lag = lag; }
+void kv_seal_set_host_store(int cache_blocks) {
+    g_host_store = true;
+    g_cache_blocks = cache_blocks;
+}
+bool kv_seal_host_store() { return g_host_store; }
+int kv_seal_cache_blocks() { return g_cache_blocks; }
 int kv_seal_lag() { return g_lag > 0 ? g_lag : kKvSealLag; }
 int kv_seal_ring() {   // the lag and the defaults' headroom, whole multiples of 128 cells (512 for the defaults)
     const int cells = kv_seal_lag() + (kKvSealRing - kKvSealLag);
@@ -270,6 +282,10 @@ void kv_seal_prefill(const KvHostPools& host, const KvHostPools& stage, int64_t 
         basalt::log::error("basalt", "kv_seal: the prompt path's scratch holds no seal block");
         std::exit(1);
     }
+    if (host.cache.page_table != nullptr &&   // cached copies of the blocks sealed here are stale
+        cudaMemsetAsync(host.cache.page_table + (first - kKvSealSink) / seal::BLOCK, 0xFF, (size_t) count * 4, st) !=
+            cudaSuccess)
+        check("drop cached blocks");
     for (; count > 0;) {
         const int n = (int) std::min<int64_t>(count, batch);
         const Scratch sc = scratch_of(scratch, host.quark, heads, n);
@@ -278,10 +294,10 @@ void kv_seal_prefill(const KvHostPools& host, const KvHostPools& stage, int64_t 
         encode(sc, host.quark, n * heads, host.codebook, stream);
         // one row per block: in a shared range the next block is store_stride on, not right behind
         uint8_t* at = host.store + (size_t) ((first - kKvSealSink) / seal::BLOCK) * (size_t) host.store_stride;
-        if (cudaMemcpy2DAsync(at, (size_t) host.store_stride, sc.out_k, kb, kb, (size_t) n, cudaMemcpyDeviceToDevice,
+        if (cudaMemcpy2DAsync(at, (size_t) host.store_stride, sc.out_k, kb, kb, (size_t) n, cudaMemcpyDefault,
                               st) != cudaSuccess ||
             cudaMemcpy2DAsync(at + kb, (size_t) host.store_stride, sc.out_v, vb, vb, (size_t) n,
-                              cudaMemcpyDeviceToDevice, st) != cudaSuccess)
+                              cudaMemcpyDefault, st) != cudaSuccess)
             check("store");
         first += n * seal::BLOCK;
         count -= n;

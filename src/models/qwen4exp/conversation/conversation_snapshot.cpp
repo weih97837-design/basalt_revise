@@ -333,6 +333,7 @@ bool settle_resident(const QsaState& st, const ModelGeometry& g, int64_t upto, s
     // VRAM slots still contain the outgoing conversation. Resolve must refill
     // them from the restored authoritative pools before any attention reads.
     if (st.kv_mode == 1) basalt::kernels::kv_stream_reset(st.map, nullptr);
+    if (st.kv_mode == 3 && st.host.cache.page_table != nullptr) basalt::kernels::kv_stream_reset(st.host.cache, nullptr);
     if (st.kv_mode == 2 && upto > 0) {
         auto shapes = basalt::kernels::qsa_real_shapes();
         shapes.n_head_kv = g.n_head_kv; shapes.head_dim = g.head_dim;

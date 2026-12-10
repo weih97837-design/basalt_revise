@@ -27,6 +27,19 @@
 
 namespace basalt::kernels {
 
+/// The residency map of a streamed layer, all device memory at fixed addresses (the graphs bake them in).
+struct KvStreamMap {
+    int32_t* page_table = nullptr;  ///< (n_blocks,) block -> slot, or -1
+    int32_t* slot_block = nullptr;  ///< (n_slots,) slot -> block, or -1
+    int32_t* slot_stamp = nullptr;  ///< (n_slots,) the resolve epoch that last used the slot
+    int32_t* slot_ref = nullptr;    ///< (n_slots,) clock reference bit
+    int32_t* ctl = nullptr;         ///< kKvCtlInts: epoch, hand, misses of the last call, overflow, u64 counters
+    int32_t* miss_block = nullptr;  ///< (n_slots,)
+    int32_t* miss_slot = nullptr;   ///< (n_slots,)
+    int64_t n_blocks = 0;
+    int64_t n_slots = 0;
+};
+
 /// The host copy of one layer's K/V: device-mapped pointers (UVA) into pinned memory, identity layout
 /// `[block][kv_head][page_size][head_dim]`. All null when the layer is fully resident.
 struct KvHostPools {
@@ -51,6 +64,11 @@ struct KvHostPools {
     const float* codebook = nullptr;
     const int8_t* signs = nullptr;
     int32_t hold = 0;                       ///< measurements (kv_seal.hpp): this layer is never sealed
+    /// QuarkKV with `store` in host memory (kv_seal.hpp, kv_seal_set_host_store): the seal blocks kept in VRAM. A block
+    /// the map does not name is read from `store` over PCIe, so the cache never changes a result. `cache.page_table`
+    /// null: no cache. `cache.page_table[seal block]` is the slot in `cache_pool` (store_stride bytes each), or -1.
+    KvStreamMap cache;
+    uint8_t* cache_pool = nullptr;
     /// The block of the copy that holds logical block `b`.
 #ifdef __CUDACC__
     __host__ __device__
@@ -65,24 +83,16 @@ struct KvHostPools {
 /// (A bool `int8` argument still reads as kKvF16 / kKvInt8.)
 enum KvFormat : int { kKvF16 = 0, kKvInt8 = 1, kKvQ4 = 2, kKvK8V5 = 3 };
 
-/// The residency map of a streamed layer, all device memory at fixed addresses (the graphs bake them in).
-struct KvStreamMap {
-    int32_t* page_table = nullptr;  ///< (n_blocks,) block -> slot, or -1
-    int32_t* slot_block = nullptr;  ///< (n_slots,) slot -> block, or -1
-    int32_t* slot_stamp = nullptr;  ///< (n_slots,) the resolve epoch that last used the slot
-    int32_t* slot_ref = nullptr;    ///< (n_slots,) clock reference bit
-    int32_t* ctl = nullptr;         ///< kKvCtlInts: epoch, hand, misses of the last call, overflow, u64 counters
-    int32_t* miss_block = nullptr;  ///< (n_slots,)
-    int32_t* miss_slot = nullptr;   ///< (n_slots,)
-    int64_t n_blocks = 0;
-    int64_t n_slots = 0;
-};
-
 inline constexpr int kKvCtlInts = 16;   ///< [0] epoch [1] hand [2] misses [3] overflow; u64 at [4] misses, [6] lookups, [8] calls
 /// The fewest slots a streamed map may have: one step of the resolve's clock sweep (one thread per slot).
 inline constexpr int64_t kKvStreamMinSlots = 1024;
 /// Bytes of the map's arrays besides the page table (which the state already has): 5 per-slot ints + ctl.
 inline uint64_t kv_stream_map_bytes(int64_t n_slots) { return (uint64_t) n_slots * 4 * 5 + kKvCtlInts * 4; }
+
+/// The seal blocks named by the selections (ids/steps as kv_stream_resolve) and already sealed are made resident in
+/// `host.cache`. Capturable. Blocks beyond the slot count stay in host memory.
+void kv_seal_cache_resolve(const KvHostPools& host, const int32_t* ids, const int32_t* steps, int64_t n_q, int64_t cap,
+                           const QsaShapes& s, void* stream);
 
 /// Every block evicted: page table all -1, slots free, counters zero.
 void kv_stream_reset(const KvStreamMap& m, void* stream);
