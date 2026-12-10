@@ -27,7 +27,7 @@ endif()
 option(BUILD_TESTING "Build the tests and parity programs" OFF)
 # Pre-releases: --kv also takes the formats QuarkKV is measured against, and BASALT_QUARK_BITS / BASALT_QUARK_SIGNS work.
 option(DENSILLION_KV_TEST "K/V measurement build: the other --kv formats and QuarkKV's measurement switches" OFF)
-option(BASALT_IDX_FP8 "qwen4exp: the indexer's pooled keys stored as FP8 (E4M3), half the FP16 memory" ${DENSILLION_KV_TEST})
+option(BASALT_IDX_FP8 "qwen4exp: the indexer's pooled keys stored as FP8 (E4M3), half the FP16 memory" ON)
 option(BASALT_BUILD_BENCH "Build microbenchmark executables when BUILD_TESTING is ON" OFF)
 # Covers the project's own C++ and CUDA sources only; off by default so a newer compiler's new warning cannot break a user build.
 option(WERROR "Treat compiler warnings as errors" OFF)
