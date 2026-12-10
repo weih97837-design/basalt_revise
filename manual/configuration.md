@@ -53,9 +53,13 @@ Precedence: command line, then config file, then defaults. A wrong block or an u
 |---|---|---|---|
 | `max-context` | tokens | 8192 | Longest context. Every slot reaches it. The KV cache grows with it. |
 | `kv` | `quark` | `quark` | KV storage: QuarkKV. |
+| `no-kv-ram` | switch | off | Keep QuarkKV's compressed blocks in VRAM instead of system RAM. |
+| `kv-ram-cache` | blocks | 1024 | Blocks of 16 tokens a layer and conversation cached in VRAM when the blocks are in RAM. |
+| `kv-ram-grow` | switch | off | **Experimental.** The cache grows by a quarter of a conversation's blocks. |
 
 A release has one format, QuarkKV (`quark`): trellis-coded, 3 bits a value for the keys and 2 for the values, about
-4.5 KB per token. KV is backed on demand as conversations grow. `c2b` and the other formats of earlier versions are not
+4.2 KB per token, in system RAM by default ([the KV cache](cache.md#quarkkv-in-system-ram)). KV is backed on demand as
+conversations grow. `c2b` and the other formats of earlier versions are not
 accepted.
 
 QuarkKV does not work with `kv-resident` (KV streaming) or with a layer split.

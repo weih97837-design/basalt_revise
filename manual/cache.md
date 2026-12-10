@@ -8,7 +8,7 @@ next turn does not read them again.
 
 ## KV formats
 
-The K/V cache is **QuarkKV**, about 4.5 KB a token. It is the only format of a release: set `"kv": "quark"` in the
+The K/V cache is **QuarkKV**, about 4.2 KB a token. It is the only format of a release: set `"kv": "quark"` in the
 model's entry of the configuration file, or leave `kv` out.
 
 QuarkKV is compressed: each block of 16 tokens is rotated, shifted by its mean and coded with a trellis codebook, with
@@ -17,6 +17,23 @@ needs about 30% less VRAM than an NVFP4 cache (6.4 KB a token). The first 128 to
 recent ones stay in FP16.
 
 The KV cache is backed as a conversation grows: eight slots that hold short conversations take little VRAM.
+
+## QuarkKV in system RAM
+
+By default the compressed blocks are kept in pinned system RAM, which the GPU reads over PCIe. VRAM keeps the FP16
+tokens, the indexer's keys and the position tables (about 1.2 KB a token in all) and a cache of each conversation's most used blocks: `kv-ram-cache`
+blocks of 16 tokens a layer (default 1024, about 60 MB a conversation, held from the start). The cache serves about 95%
+of the reads; without it (`kv-ram-cache` 0) decoding is about half as fast.
+
+On an RTX 5090 with eight slots of 262,144 tokens, the KV's VRAM ceiling is 2.9 GiB instead of 9.0, for 1% to 5% of
+speed; the output is the same as with the blocks in VRAM.
+
+The RAM is held from the start: about 3.6 KB per token of `max-context`, for each slot. When that would take more than
+half of the free RAM, the blocks stay in VRAM and the engine says so when it starts. `"no-kv-ram": true` keeps them in
+VRAM in any case.
+
+**Experimental:** `"kv-ram-grow": true` lets each conversation's cache grow by a quarter of its blocks, for long
+conversations. It takes VRAM as the conversation grows and has not been measured yet.
 
 ## When VRAM runs short
 

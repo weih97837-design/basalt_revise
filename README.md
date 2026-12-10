@@ -9,8 +9,8 @@
 > tested or supported here. Use the [manual](manual/running.md) instead.
 
 Densillion runs Qwen4-35B-A3B on one NVIDIA Blackwell GPU (compute capability 12.0, such as the RTX 5090) under Windows x64.
-The experts that do not fit in VRAM stay in system RAM. The server speaks the OpenAI and Anthropic APIs and has a web
-page that shows requests, slots, hardware and logs.
+The experts that do not fit in VRAM stay in system RAM, and so do QuarkKV's compressed KV blocks. The server speaks the
+OpenAI and Anthropic APIs and has a web page that shows requests, slots, hardware and logs.
 
 <p align="center">
   <picture>
@@ -42,11 +42,18 @@ the memory. The NVFP4 column also carries
 whatever differs between its kernels and the reference's. A release offers QuarkKV only; the NVFP4 column and the
 reference were measured with a test build.
 
+This table was measured with v0.8.3. Since v0.8.4 the indexer's keys are FP8: KV and keys take about 4.2 KB a token. Since v0.8.5
+the compressed blocks are in system RAM by default (below), and VRAM keeps about 1.2 KB a token (the indexer's
+keys and the position tables) besides a cache of the blocks.
+
 ## What it does
 
 - **QuarkKV compressed KV cache.** Keys are stored at 3 bits a value and values at 2, about 4.5 KB a token against 6.4 KB
-  for NVFP4: about 30% less VRAM for the same context. In our tests it found eight labels hidden across a prompt of
+  for NVFP4: about 30% less memory for the same context. In our tests it found eight labels hidden across a prompt of
   500,000 tokens, and answered a set of 20 questions as v0.8.1 did.
+- **QuarkKV in system RAM.** The compressed blocks are kept in pinned system RAM and read over PCIe, with a cache of
+  each conversation's most used blocks in VRAM. On an RTX 5090 with eight 256K-token slots, the KV's VRAM ceiling went
+  from 9.0 GiB to 2.9 GiB, for 1% to 5% of speed and the same output. `--no-kv-ram` keeps the blocks in VRAM.
 - **Batch decode on a compressed KV.** Up to eight requests decode together in shared batch windows. Each request gets
   the same tokens it would get alone.
 - **Prompt reads that leave decoding running.** A new long prompt is read in chunks (2,048 tokens by default), and
@@ -60,19 +67,23 @@ reference were measured with a test build.
 
 ## Speed
 
-Measured on an RTX 5090 with QuarkKV:
+Measured on an RTX 5090 with QuarkKV in system RAM (v0.8.5's default), 40K tokens of context:
 
 | | |
 |---|---:|
-| Prompt reading, 40K tokens | about 20,000 tokens/s |
-| Decode, one request | about 450 tokens/s |
+| Prompt reading | about 21,000 tokens/s |
+| Decode, one request | about 410 tokens/s |
+
+With the blocks in VRAM (`--no-kv-ram`) decoding is 3% to 5% faster.
 
 ## Requirements
 
 - Windows 10 1903 or later, x64.
 - An NVIDIA Blackwell GPU (compute capability 12.0) and a driver for CUDA 13.
 - Python 3.12 or later.
-- Enough system RAM for the experts that do not fit in VRAM.
+- Enough system RAM for the experts that do not fit in VRAM, and for QuarkKV's blocks: about 3.6 KB per token of
+  `max-context`, for each slot, held from the start (8 slots of 262,144 tokens: about 7.6 GB). Without room for that and
+  as much again free, the blocks stay in VRAM.
 
 ## Quick start
 
@@ -123,7 +134,8 @@ point any OpenAI- or Anthropic-compatible client at it.
 ### Slots and context length
 
 The KV cache grows with the total context over all slots (`max-running` × `max-context`), so pick the two to suit your
-work and your card. `max-context` goes up to 1,048,576, the model's native context.
+work, your card and your RAM: the compressed blocks take system RAM, and VRAM keeps a cache of them and the indexer's
+keys. `max-context` goes up to 1,048,576, the model's native context.
 
 ### Settings worth knowing
 
@@ -132,6 +144,9 @@ work and your card. `max-context` goes up to 1,048,576, the model's native conte
 | `kv` | The KV cache format. A release has one, `quark` (QuarkKV): write it or leave `kv` out. |
 | `max-context` | The longest conversation a slot holds, in tokens. |
 | `max-running` | How many requests decode at once (the slots). |
+| `no-kv-ram` | `true` keeps QuarkKV's compressed blocks in VRAM, as before v0.8.5: faster by a few percent, much more VRAM. |
+| `kv-ram-cache` | Blocks of 16 tokens a layer and conversation cached in VRAM (default 1024, about 60 MB a conversation). |
+| `kv-ram-grow` | **Experimental.** `true` lets that cache grow with a conversation, by a quarter of its blocks. Not measured yet. |
 | `prefill-between` | The chunk size, in tokens, of a prompt read while other requests decode. `0` reads the whole prompt at once. |
 | `conversation-cache-mib` | RAM for conversations that left the GPU. |
 | `conversation-cache-disk-mib`, `conversation-cache-dir` | SSD space and folder for conversations kept across restarts. `0` turns the SSD tier off. |
