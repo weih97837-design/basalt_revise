@@ -70,7 +70,37 @@ are three documents per length, so 93 questions.
 The differences between the three are too small for this test to tell apart. All three lose answers at 980K, FP16
 included, mostly on the three-step lookups and on the facts that are not there, where the model often makes up a code
 instead of saying it found none. With FP16, only about half of the experts that the other two runs hold in VRAM still
-fit there.
+fit there. These runs had the model's thinking off.
+
+### Reasoning over long documents
+
+Does reasoning get worse as the document grows? Measured with v0.8.5-r3 on QuarkKV, thinking on. Each question needs
+several steps: adding up stock movements, ordering events dated against each other, applying a rule with an exception
+and an amendment, following a value through a chain of changes. The same questions and clues are put into documents of
+three lengths, so only the filler differs. There are 50 questions per length, ten per document, asked one after another
+in one conversation.
+
+| | 8K tokens | 250K tokens | 980K tokens |
+|---|---:|---:|---:|
+| Correct answers, of 50 | 48 | 50 | 48 |
+
+No loss shows at this level of difficulty. The questions are close to the ceiling already at 8K, so this says nothing
+about harder reasoning.
+
+### Eight long conversations at once
+
+Eight conversations of about 250K tokens each, decoding together, with v0.8.5-r3 on an RTX 5090. The prompts are read
+first, so the speeds below are of decoding alone, the median of three rounds:
+
+| QuarkKV's blocks | Decode, all eight | The KV's VRAM ceiling |
+|---|---:|---:|
+| In VRAM (`--no-kv-ram`) | **963 tokens/s** | 9.0 GiB |
+| In system RAM, 1,024-block cache (the default) | 848 tokens/s (12% slower) | **2.9 GiB** |
+| In system RAM, 4,096-block cache (`--kv-ram-cache 4096`) | 876 tokens/s (9% slower) | 5.4 GiB |
+
+With the default cache, 75% of the blocks the model asked for were already in VRAM, from 59% to 84% by layer. In this
+test the model rewrites its document in order, so it keeps reaching blocks it has not used lately, which is hard on a
+cache.
 
 ## What it does
 
@@ -79,7 +109,8 @@ fit there.
   500,000 tokens, and answered a set of 20 questions as v0.8.1 did.
 - **QuarkKV in system RAM.** The compressed blocks are kept in pinned system RAM and read over PCIe, with a cache of
   each conversation's most used blocks in VRAM. On an RTX 5090 with eight 256K-token slots, the KV's VRAM ceiling went
-  from 9.0 GiB to 2.9 GiB, for 1% to 5% of speed and the same output. `--no-kv-ram` keeps the blocks in VRAM.
+  from 9.0 GiB to 2.9 GiB, with the same output. It cost 1% to 5% of speed in conversations of up to 180K tokens, and
+  12% with eight of about 250K each (above). `--no-kv-ram` keeps the blocks in VRAM.
 - **Batch decode on a compressed KV.** Up to eight requests decode together in shared batch windows. Each request gets
   the same tokens it would get alone.
 - **Prompt reads that leave decoding running.** A new long prompt is read in chunks (2,048 tokens by default), and
@@ -100,7 +131,8 @@ Measured on an RTX 5090 with QuarkKV in system RAM (v0.8.5's default), 40K token
 | Prompt reading | about 21,000 tokens/s |
 | Decode, one request | about 410 tokens/s |
 
-With the blocks in VRAM (`--no-kv-ram`) decoding is 3% to 5% faster.
+With the blocks in VRAM (`--no-kv-ram`) decoding is 3% to 5% faster; with long conversations the difference is larger
+([eight of about 250K tokens](#eight-long-conversations-at-once)).
 
 ## Requirements
 
