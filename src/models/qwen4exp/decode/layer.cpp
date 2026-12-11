@@ -1110,6 +1110,7 @@ void qsa_state_zero(const QsaState& st, const ModelGeometry& g, void* stream) {
                 basalt::log::info("basalt", "QuarkKV cache: %llu block lookups, %llu read from RAM, %llu calls",
                                   (unsigned long long) n.lookups, (unsigned long long) n.misses,
                                   (unsigned long long) n.calls);
+            if (n.calls > 0) basalt::kernels::kv_trace_flush();
             basalt::kernels::kv_stream_reset(st.host.cache, stream);
         }
     }
