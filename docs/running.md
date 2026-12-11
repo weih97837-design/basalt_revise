@@ -122,8 +122,10 @@ The engine's own figures, which the server asks for with `STATS` once the engine
 - `/metrics` `engine`: `commit` (the build's), and `expert_slots`, the experts every card holds now (fewer while asleep).
 - `/metrics` `hardware`: each card's `sm_clock` and `mem_clock` (MHz), `throttle` (what holds the clocks down, empty for nothing),
   `expert_slots` and `h2d_gbps` (the host-to-device link as the start measured it; Flash-Next measures it, the other models
-  leave it out); `cpu_ccd` (the load of each group of cores that share an L3 cache), `ram_parts` (Linux only) and `disk_hist`
-  (the read rate's last 60 s). In `ram_parts`, `experts` (the expert weights held in RAM) and `other` add up to `ram_used`.
+  leave it out); `cpu_ccd` (the load of each group of cores that share an L3 cache), `ram_parts` (Linux only), `conversation_bytes`
+  (the conversation cache's RAM tier, from the engine's last `CONV` line) and `disk_hist` (the read rate's last 60 s). In
+  `ram_parts`, `experts` (the expert weights held in RAM), `conversation` (the conversation cache's RAM tier) and `other` add up
+  to `ram_used`.
   The separate `page_cache` reading can include memory the OS counts as available.
 - A Flash-Next peer card's `hardware.gpus[].peer_slots` reports allocated, mapped, in-flight and loaned expert slots at the
   last request boundary. An eviction can still be mapped, and a refill can own a slot before its mapping is published.
