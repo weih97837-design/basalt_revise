@@ -322,6 +322,17 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
                 return 2;
             }
             basalt::kernels::kv_seal_set_host_store((int) o.kv_ram_cache);
+            // a test build's measurement: which cells each decode step selected, for offline cache simulation
+            if (const char* path = cli::kv_test_build() ? std::getenv("BASALT_QUARK_TRACE") : nullptr;
+                path != nullptr && *path != 0) {
+                if (basalt::kernels::kv_trace_start(path, 1024))
+                    basalt::log::warn("basalt generate", "measurement mode: QuarkKV's selections are traced to %s", path);
+                else
+                    basalt::log::warn("basalt generate", "the selection trace could not start (%s)", path);
+            }
+            if (o.kv_ram_cache > 0 && o.kv_ram_cache < basalt::kernels::kKvStreamMinSlots)
+                basalt::log::warn("basalt generate", "--kv-ram-cache %lld is under the fewest a cache holds: %lld blocks",
+                                  (long long) o.kv_ram_cache, (long long) basalt::kernels::kKvStreamMinSlots);
             if (o.kv_ram_grow) {
                 basalt::kernels::kv_seal_set_cache_shift(2);
                 basalt::log::warn("basalt generate", "experimental: --kv-ram-grow, the VRAM cache grows with the conversation");

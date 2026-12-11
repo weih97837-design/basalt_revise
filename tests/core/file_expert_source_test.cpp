@@ -214,6 +214,13 @@ void test_resident_lend_region() {
     require(budget_lend_room(experts + places - 1, experts + places) == 0, "a budget one short of the places kept it");
     require(budget_lend_room(experts + places, experts + places) == experts + places, "a budget holding both must keep it");
     require(budget_lend_room(3900, experts + places) == 3900, "a budget above both must give the lend region its rest");
+    // the cap on second copies: on top of the experts no GPU holds, never under the floor, never past the room
+    require(backup_budget(0, 0, 3, 100) == 100, "no cap");
+    require(backup_budget(0, 8, 3, 100) == 8, "every expert on a GPU: the cap");
+    require(backup_budget(5, 8, 3, 100) == 13, "offloaded experts come on top of the cap");
+    require(backup_budget(0, 8, 11, 100) == 11, "the KV's tail is kept past the cap");
+    require(backup_budget(95, 8, 3, 100) == 100, "never past the room");
+    require(backup_budget(120, 8, 3, 100) == 100, "experts that do not fit still fail the room check");
 }
 
 // A 62 GiB machine with swap, one card, a third of the experts left in the file: the tier leaves the OS

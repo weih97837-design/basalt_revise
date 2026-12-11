@@ -1,4 +1,5 @@
 // src/models/qwen4exp/kernels/kv_stream.cu - see include/basalt/models/qwen4exp/kernels/kv_stream.hpp.
+#include "basalt/core/capture_gate.hpp"
 #include "basalt/core/device_copy.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_stream.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_k8v5.hpp"
@@ -12,6 +13,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <string>
 #include "basalt/log.hpp"
 
 namespace basalt::kernels {
@@ -288,6 +291,38 @@ __global__ void copy_sealed_seg_kernel(QsaSegTable t) {
     copy_sealed(t.slots[sg.slot].host, blockIdx.x, gridDim.x);
 }
 
+// The selection trace (kv_trace_start): one record per resolve, its place taken from a device counter of int32 words.
+struct KvTrace {
+    int32_t* buf = nullptr;               ///< pinned host memory, device-mapped
+    unsigned long long* used = nullptr;   ///< (1,) device
+    unsigned long long cap = 0;           ///< words of `buf`
+};
+
+__device__ void trace_block(const KvTrace& t, const int32_t* page_table, const int32_t* __restrict__ ids,
+                            const int32_t* __restrict__ steps, int n_q, int cap, int sealed, int sink_cells) {
+    __shared__ unsigned long long s_at;
+    const int n = n_q * cap;
+    if (threadIdx.x == 0) s_at = atomicAdd(t.used, (unsigned long long) (4 + n));
+    __syncthreads();
+    if (s_at + 4 + n > t.cap) return;   // full: the dump ends at the last whole record
+    int32_t* out = t.buf + s_at;
+    if (threadIdx.x == 0) {
+        out[0] = (int32_t) ((reinterpret_cast<unsigned long long>(page_table) >> 4) & 0x7fffffffull);
+        out[1] = n;
+        out[2] = sealed;
+        out[3] = sink_cells;
+    }
+    for (int i = threadIdx.x; i < n; i += blockDim.x) {
+        const int q = i / cap, k = i % cap;
+        out[4 + i] = k < steps[q * kStepCount + kStepWidth] ? ids[(long long) q * cap + k] : -1;
+    }
+}
+
+__global__ void trace_kernel(KvTrace t, KvHostPools host, const int32_t* __restrict__ ids,
+                             const int32_t* __restrict__ steps, int n_q, int cap, int page_size) {
+    trace_block(t, host.cache.page_table, ids, steps, n_q, cap, *host.sealed, host.sink_blocks * page_size);
+}
+
 __global__ void reset_kernel(KvStreamMap m) {
     const long long i0 = (long long) blockIdx.x * blockDim.x + threadIdx.x, st = (long long) gridDim.x * blockDim.x;
     for (long long i = i0; i < m.n_blocks; i += st) m.page_table[i] = -1;
@@ -305,7 +340,56 @@ __global__ void ring_kernel(int32_t* table, long long n_blocks, long long n_slot
         table[i] = (int32_t) (i % n_slots);
 }
 
+__global__ void trace_seg_kernel(KvTrace t, QsaSegTable segs, const int32_t* __restrict__ ids,
+                                 const int32_t* __restrict__ steps, int cap, int page_size) {
+    QsaSeg sg;
+    if (!sealed_seg(segs, blockIdx.x, sg)) return;
+    const KvHostPools& host = segs.slots[sg.slot].host;
+    trace_block(t, host.cache.page_table, ids + (long long) sg.first * cap, steps + (long long) sg.first * kStepCount,
+                sg.len, cap, *host.sealed, host.sink_blocks * page_size);
+}
+
+KvTrace g_trace;
+std::string g_trace_path;
+unsigned long long g_trace_flushed = 0;   // words already in the file
+
 }  // namespace
+
+bool kv_trace_start(const char* path, int64_t mib) {
+    if (g_trace.buf != nullptr || path == nullptr || *path == 0 || mib <= 0) return false;
+    void* buf = nullptr;
+    unsigned long long* used = nullptr;
+    const size_t bytes = (size_t) mib << 20;
+    if (cudaHostAlloc(&buf, bytes, cudaHostAllocMapped) != cudaSuccess) { (void) cudaGetLastError(); return false; }
+    if (cudaMalloc(&used, sizeof(*used)) != cudaSuccess || cudaMemset(used, 0, sizeof(*used)) != cudaSuccess) {
+        (void) cudaGetLastError();
+        (void) cudaFreeHost(buf);
+        return false;
+    }
+    std::memset(buf, 0, bytes);
+    g_trace_path = path;
+    g_trace = {static_cast<int32_t*>(buf), used, (unsigned long long) (bytes / sizeof(int32_t))};
+    return true;
+}
+
+void kv_trace_flush() {
+    if (g_trace.buf == nullptr || basalt::core::device_sync() != cudaSuccess) return;
+    unsigned long long used = 0;
+    if (basalt::core::device_copy(&used, g_trace.used, sizeof(used), cudaMemcpyDeviceToHost) != cudaSuccess) return;
+    // whole records only: a record that found the buffer full left zeros (n = 0)
+    unsigned long long end = g_trace_flushed;
+    while (end + 4 <= g_trace.cap && end + 4 <= used) {
+        const long long n = g_trace.buf[end + 1];
+        if (n <= 0 || end + 4 + (unsigned long long) n > g_trace.cap) break;
+        end += 4 + (unsigned long long) n;
+    }
+    if (end == g_trace_flushed) return;
+    std::FILE* f = std::fopen(g_trace_path.c_str(), g_trace_flushed == 0 ? "wb" : "ab");
+    if (f == nullptr) return;
+    const size_t words = (size_t) (end - g_trace_flushed);
+    if (std::fwrite(g_trace.buf + g_trace_flushed, sizeof(int32_t), words, f) == words) g_trace_flushed = end;
+    std::fclose(f);
+}
 
 uint64_t kv_block_bytes(const QsaShapes& s, int fmt) {
     const uint64_t rows = (uint64_t) (s.n_head_kv * s.page_size);
@@ -363,6 +447,10 @@ void kv_seal_cache_resolve(const KvHostPools& host, const int32_t* ids, const in
     resolve_sealed_kernel<<<1, RT, 0, (cudaStream_t) stream>>>(host, ids, steps, (int) n_q, (int) cap,
                                                               host.sink_blocks * (int) s.page_size);
     check("resolve sealed");
+    if (g_trace.buf != nullptr) {
+        trace_kernel<<<1, RT, 0, (cudaStream_t) stream>>>(g_trace, host, ids, steps, (int) n_q, (int) cap, (int) s.page_size);
+        check("trace");
+    }
     copy_sealed_kernel<<<96, 128, 0, (cudaStream_t) stream>>>(host);   // (a host store's blocks lie end to end)
     check("copy sealed");
 }
@@ -372,6 +460,10 @@ void kv_seal_cache_resolve_seg(const QsaSegTable& t, const int32_t* ids, const i
     if (t.n_seg <= 0) return;
     resolve_sealed_seg_kernel<<<t.n_seg, RT, 0, (cudaStream_t) stream>>>(t, ids, steps, (int) cap, (int) s.page_size);
     check("resolve sealed seg");
+    if (g_trace.buf != nullptr) {
+        trace_seg_kernel<<<t.n_seg, RT, 0, (cudaStream_t) stream>>>(g_trace, t, ids, steps, (int) cap, (int) s.page_size);
+        check("trace seg");
+    }
     copy_sealed_seg_kernel<<<dim3(96, (unsigned) t.n_seg), 128, 0, (cudaStream_t) stream>>>(t);
     check("copy sealed seg");
 }

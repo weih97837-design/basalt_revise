@@ -143,6 +143,12 @@ struct KvStreamCounters {
 /// Synchronous read of the counters (debug and the end-of-request summary).
 KvStreamCounters kv_stream_counters(const KvStreamMap& m);
 
+/// A test measurement, off until started: every resolve of a sealed cache appends its selection to a pinned buffer of
+/// `mib`, as int32 records [tag (the slot's and layer's map), n, sealed cells, sink cells, n cells (-1: none)].
+/// `kv_trace_flush` appends the records since the last flush to `path`.  Start it before any graph is captured.
+bool kv_trace_start(const char* path, int64_t mib);
+void kv_trace_flush();
+
 /// Bytes of one block (page) of K and V together.
 uint64_t kv_block_bytes(const QsaShapes& s, int fmt);
 
