@@ -204,6 +204,7 @@ main { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 28px 28px; }
 .v-seg-exp { background:var(--accent); }
 .v-seg-kv { background:var(--accent-mid); }
 .v-seg-ng { background:#3FA796; }
+.v-seg-cv { background:#D9A24E; }
 .v-seg-oth { background:var(--accent-soft); }
 .v-seg-pc { background:color-mix(in srgb, var(--accent-mid) 45%, var(--accent-soft)); }
 .v-seg-free { background:var(--track); }

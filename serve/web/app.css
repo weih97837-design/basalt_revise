@@ -26,7 +26,7 @@
   --err: var(--garnet);
   --ok: var(--olivine);
   --t-vram: #6F8BA6; --t-peer: var(--glass); --t-cpu: #A3B1BE;   /* expert tiers */
-  --t-kv: #5B9BE8; --t-ngram: #3FA796;                           /* RAM: KV cache, n-gram table */
+  --t-kv: #5B9BE8; --t-ngram: #3FA796; --t-conv: #D9A24E;     /* RAM: KV cache, n-gram table, conversation cache */
   --gut: 40px; --head: 64px; --foot: 36px;
   color-scheme: light;
 }

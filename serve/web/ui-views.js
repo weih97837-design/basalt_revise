@@ -545,14 +545,15 @@
     const rt = num(hw.ram_total), ru = num(hw.ram_used);
     const rp = obj(hw.ram_parts);
     let experts = num(rp.experts) || 0, kv = num(rp.kv) || 0, ngram = num(rp.ngram) || 0, cache = num(rp.page_cache) || 0,
-      other = num(rp.other) || 0;
+      conv = num(rp.conversation) || 0, other = num(rp.other) || 0;
     if (hw.ram_parts == null) {   // no split from the server (Windows): the engine's own counts
       const eng = obj(engine);
       experts = Math.min(ru || 0, (num(eng.ram_experts_mib) || 0) * 1048576);
       kv = Math.min(Math.max(0, (ru || 0) - experts), (num(eng.ram_kv_mib) || 0) * 1048576);
       ngram = Math.min(Math.max(0, (ru || 0) - experts - kv), (num(eng.ram_ngram_mib) || 0) * 1048576);
+      conv = Math.min(Math.max(0, (ru || 0) - experts - kv - ngram), num(hw.conversation_bytes) || 0);
     }
-    const parts = experts + kv + ngram + cache + other;
+    const parts = experts + kv + ngram + conv + cache + other;
     const used = ru != null ? ru : parts;
     if (ru != null && parts < ru) other += ru - parts;
     const free = rt != null ? Math.max(0, rt - used) : 0;
@@ -564,6 +565,7 @@
           { v: experts, cls: "v-seg-exp" },
           { v: ngram, cls: "v-seg-ng" },
           { v: kv, cls: "v-seg-kv" },
+          { v: conv, cls: "v-seg-cv" },
           { v: cache, cls: "v-seg-pc" },
           { v: other, cls: "v-seg-oth" },
           { v: free, cls: "v-seg-free" }
@@ -578,6 +580,7 @@
     if (hw.ram_parts != null || experts > 0) items.push({ label: "Experts", value: gibS(experts), cls: "v-seg-exp" });
     if (ngram > 0) items.push({ label: "N-gram", value: gibS(ngram), cls: "v-seg-ng" });
     if (kv > 0) items.push({ label: "KV cache", value: gibS(kv), cls: "v-seg-kv" });
+    if (conv > 0) items.push({ label: "Conversation cache", value: gibS(conv), cls: "v-seg-cv" });
     if (hw.ram_parts != null) items.push({ label: "Page cache", value: gibS(cache), cls: "v-seg-pc" });
     items.push({ label: items.length ? "Other" : "In use", value: gibS(other), cls: "v-seg-oth" });
     items.push({ label: "Free", value: gibS(free), cls: "v-seg-free" });

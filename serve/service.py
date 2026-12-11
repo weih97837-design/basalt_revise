@@ -1182,7 +1182,8 @@ class Service:
                 "experts_map": console.expert_map() if console is not None else None,
                 "gaps": console.gaps() if console is not None else None,
                 "totals": totals, "conversation": dict(getattr(self.engine, "conversation", None) or {}),
-                "hardware": {**hardware_view(tel["now"], tel["static"], info, cards, l3),
+                "hardware": {**hardware_view(tel["now"], tel["static"], info, cards, l3,
+                                             dict(getattr(self.engine, "conversation", None) or {})),
                              "disk_cache": disk_cache_view((getattr(self.engine, "spawn", None) or (None, None))[1])},
                 "hardware_static": tel["static"],
                 "history": tel["history"]}

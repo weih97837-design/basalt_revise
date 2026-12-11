@@ -674,12 +674,13 @@ function ssdBlock(d) {
     + `<div class="srow ssd"><span>${fmt(d.files)} files</span><b>${free}</b></div></div>`;
 }
 // RAM parts from the engine's INFO counts, clamped to what is in use (where the server has no split of its own)
-function ramFromEngine(used, eng) {
+function ramFromEngine(used, eng, convBytes) {
   if (!num(used) || !eng) return null;
   let left = used;
   const take = mib => { const b = Math.min(left, Math.max(0, num(mib) ? mib * 1048576 : 0)); left -= b; return b; };
   const experts = take(eng.ram_experts_mib), kv = take(eng.ram_kv_mib), ngram = take(eng.ram_ngram_mib);
-  return experts + kv + ngram > 0 ? { experts, kv, ngram, other: left } : null;
+  const conversation = take(num(convBytes) ? convBytes / 1048576 : 0);   // the conversation cache's RAM tier, as the engine last reported it
+  return experts + kv + ngram + conversation > 0 ? { experts, kv, ngram, conversation, other: left } : null;
 }
 
 function drawHw(hw, st, hist, eng) {
@@ -693,9 +694,10 @@ function drawHw(hw, st, hist, eng) {
     : `<div class="gpus n${G.length}">${G.map(g => sbGpu(g, H[g.index] || {}, title(g), named[g.index], gpuFoot(g))).join("")}</div>`;
   const R = hw.ram_parts, T = hw.ram_total || 1, dh = hw.disk_hist, bw = ahead(hw, "ram_bw_gbs"), commit = eng.commit;
   const ccd = (hw.cpu_ccd || []).map((v, i) => `<div class="ccd"><span>CCD ${i}</span>${bar(num(v) ? v / 100 : 0)}<b>${num(v) ? `${Math.round(v)}%` : "-"}</b></div>`).join("");
-  const RP = R || ramFromEngine(hw.ram_used, eng);   // no split from the server (Windows): the engine's own counts
+  const RP = R || ramFromEngine(hw.ram_used, eng, hw.conversation_bytes);   // no split from the server (Windows): the engine's own counts
   const ram = RP ? labelledBar([["Experts", "var(--t-cpu)", RP.experts], ...(RP.ngram ? [["N-gram", "var(--t-ngram)", RP.ngram]] : []),
-    ...(RP.kv ? [["KV cache", "var(--t-kv)", RP.kv]] : []), ["Other", "var(--raised)", RP.other],
+    ...(RP.kv ? [["KV cache", "var(--t-kv)", RP.kv]] : []), ...(RP.conversation ? [["Conversations", "var(--t-conv)", RP.conversation]] : []),
+    ["Other", "var(--raised)", RP.other],
     ["Available", "var(--basalt-800)", T - hw.ram_used]], T, 340) : bar(num(hw.ram_total) ? hw.ram_used / T : 0);
   const disk = dh ? `<div class="dsk">${spark(tail(dh), nice(Math.max(10, ...dh.filter(num))))}</div>` : "<span></span>";
   const held = num(eng.expert_slots) && num(eng.expert_total) && eng.expert_total > 0 ? `${fmt(eng.expert_slots)} <span class="u">of ${fmt(eng.expert_total)}</span>` : null;

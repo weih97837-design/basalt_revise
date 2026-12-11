@@ -215,6 +215,10 @@ class Hardware(unittest.TestCase):
         ng = hardware_view(now, static, {"ram_experts_mib": 60 << 10, "ram_kv_mib": 7 << 10, "ram_ngram_mib": 3 << 10}, cards, l3)
         self.assertEqual(ng["ram_parts"], {"experts": 60 << 30, "kv": 7 << 30, "ngram": 3 << 30, "page_cache": 20 << 30,
                                            "other": 30 << 30})
+        # and the conversation cache's RAM tier, by the bytes of the engine's last CONV line
+        cv = hardware_view(now, static, {"ram_experts_mib": 60 << 10}, cards, l3, {"parked": 3, "bytes": 5 << 30})
+        self.assertEqual(cv["ram_parts"], {"experts": 60 << 30, "conversation": 5 << 30, "page_cache": 20 << 30, "other": 35 << 30})
+        self.assertEqual(cv["conversation_bytes"], 5 << 30)
         self.assertNotIn("cpu_cores", hw)
         bare = hardware_view({"gpus": [{"index": 0}], "ram_used": 1, "ram_cached": None}, {}, {}, {}, [])
         self.assertEqual((bare["cpu_ccd"], bare["ram_parts"], bare["gpus"][0]["expert_slots"]), (None, None, None))

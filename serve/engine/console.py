@@ -356,11 +356,12 @@ def engine_facts(info: dict) -> tuple[dict, list[list[int]]]:
     return cards, l3
 
 
-def hardware_view(now: dict, static: dict, info: dict, cards: dict, l3: list[list[int]]) -> dict:
+def hardware_view(now: dict, static: dict, info: dict, cards: dict, l3: list[list[int]], conversation: dict | None = None) -> dict:
     """The sampler's reading with what needs the engine: each card's experts, measured link and VRAM split (the expert
     slots, the KV cache when the engine says, and the rest of what is in use: weights, workspaces, other processes), the
     load of each L3 group of processors (a CCD), and used RAM split into the engine's expert tier, its K/V (when it keeps
-    some in RAM) and the rest."""
+    some in RAM), the n-gram table, the conversation cache's RAM tier (the bytes of the engine's last CONV line) and the
+    rest."""
     hw = dict(now)
     bus = {g.get("index"): norm_bus(g.get("bus")) for g in static.get("gpus") or []}
     gpus = []
@@ -381,16 +382,21 @@ def hardware_view(now: dict, static: dict, info: dict, cards: dict, l3: list[lis
         loads = [[cores[i] for i in g if i < len(cores)] for g in l3]
         hw["cpu_ccd"] = [round(sum(v) / len(v), 1) if v else None for v in loads]
     cached, used = hw.pop("ram_cached", None), hw.get("ram_used")
+    conv_bytes = max(0, int((conversation or {}).get("bytes") or 0))
+    hw["conversation_bytes"] = conv_bytes   # for a page that has no split of its own (Windows)
     hw["ram_parts"] = None
     if isinstance(cached, int) and isinstance(used, int):
         experts = min(used, int(info.get("ram_experts_mib") or 0) << 20)
         kv = min(used - experts, int(info.get("ram_kv_mib") or 0) << 20)
         ngram = min(used - experts - kv, int(info.get("ram_ngram_mib") or 0) << 20)
-        hw["ram_parts"] = {"experts": experts, "page_cache": cached, "other": used - experts - kv - ngram}
+        conv = min(used - experts - kv - ngram, conv_bytes)
+        hw["ram_parts"] = {"experts": experts, "page_cache": cached, "other": used - experts - kv - ngram - conv}
         if kv > 0:
             hw["ram_parts"]["kv"] = kv
         if ngram > 0:
             hw["ram_parts"]["ngram"] = ngram
+        if conv > 0:
+            hw["ram_parts"]["conversation"] = conv
     return hw
 
 
