@@ -50,6 +50,28 @@ Since then:
 - **v0.8.5**: the compressed blocks are in system RAM by default (below). VRAM keeps about 1.2 KB a token (the
   indexer's keys and the position tables) and a cache of the most used blocks. The output is the same.
 
+### Finding facts in documents of up to about 980K tokens
+
+A retrieval test against FP16 and NVFP4 KV caches, on an RTX 5090 with the v0.8.4 engine (a test build, since a
+release offers QuarkKV only), one slot with 1,048,576 tokens of context. Each document is a Chinese work log with the
+facts hidden among thousands of records of the same form. It asks 31 questions: direct lookups, values changed or
+reverted later, three-step lookups, lists, 32-character strings to copy, and facts that are not in the document. There
+are three documents per length, so 93 questions.
+
+| Correct answers, of 93 | FP16 KV | NVFP4 KV | QuarkKV |
+|---|---:|---:|---:|
+| 120K tokens | 90 | 89 | 90 |
+| 250K tokens | 87 | 88 | 87 |
+| 500K tokens | 89 | 89 | 88 |
+| 980K tokens | 75 | 77 | 73 |
+| Peak VRAM of the run | 31.0 GiB | 29.3 GiB | **26.7 GiB** |
+| Prompt reading at 980K | **58.7 s** | 70.2 s | 67.2 s |
+
+The differences between the three are too small for this test to tell apart. All three lose answers at 980K, FP16
+included, mostly on the three-step lookups and on the facts that are not there, where the model often makes up a code
+instead of saying it found none. With FP16, only about half of the experts that the other two runs hold in VRAM still
+fit there.
+
 ## What it does
 
 - **QuarkKV compressed KV cache.** Keys are stored at 3 bits a value and values at 2, about 4.5 KB a token against 6.4 KB
