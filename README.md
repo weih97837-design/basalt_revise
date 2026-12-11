@@ -142,6 +142,8 @@ With the blocks in VRAM (`--no-kv-ram`) decoding is 3% to 5% faster; with long c
 - Enough system RAM for the experts that do not fit in VRAM, and for QuarkKV's blocks: about 3.6 KB per token of
   `max-context`, for each slot, held from the start (8 slots of 262,144 tokens: about 7.6 GB). Without room for that and
   as much again free, the blocks stay in VRAM.
+- The engine also keeps in RAM a second copy of some experts the GPU holds, to lend their VRAM to prompt reading and
+  the KV: at most half of the experts' size (8 GiB for this model), on top of the experts that do not fit in VRAM.
 
 ## Quick start
 

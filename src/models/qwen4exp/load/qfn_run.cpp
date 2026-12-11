@@ -322,6 +322,9 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
                 return 2;
             }
             basalt::kernels::kv_seal_set_host_store((int) o.kv_ram_cache);
+            if (o.kv_ram_cache > 0 && o.kv_ram_cache < basalt::kernels::kKvStreamMinSlots)
+                basalt::log::warn("basalt generate", "--kv-ram-cache %lld is under the fewest a cache holds: %lld blocks",
+                                  (long long) o.kv_ram_cache, (long long) basalt::kernels::kKvStreamMinSlots);
             if (o.kv_ram_grow) {
                 basalt::kernels::kv_seal_set_cache_shift(2);
                 basalt::log::warn("basalt generate", "experimental: --kv-ram-grow, the VRAM cache grows with the conversation");

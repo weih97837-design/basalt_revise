@@ -93,6 +93,14 @@ int resident_load(Context& context) {
                                   (double) (o.resident_budget > 0 ? std::min(o.resident_budget, room) : room) / kGiB);
             }
         }
+        // Without a RAM budget of the user's, the second copies of GPU-held experts take at most half of the experts'
+        // size, in whole GiB; the experts no GPU holds come on top.
+        if (o.resident_budget == 0) {
+            const uint64_t backup = std::max<uint64_t>(1, (expert_total_bytes + (1ull << 30)) >> 31) << 30;
+            src.set_backup_cap(backup, kv_tail_slots);
+            basalt::log::info("basalt generate", "RAM copies of GPU-held experts: at most %llu GiB (half of %.1f GiB of "
+                                 "experts)", (unsigned long long) (backup >> 30), (double) expert_total_bytes / 1073741824.0);
+        }
         std::vector<std::pair<int32_t, int32_t>> gpu_only = peer_only;
         gpu_only.insert(gpu_only.end(), stage_held.begin(), stage_held.end());
         const auto& rank = stages.empty() ? profile : profile_all;
