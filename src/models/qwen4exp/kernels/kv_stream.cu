@@ -1,6 +1,7 @@
 // src/models/qwen4exp/kernels/kv_stream.cu - see include/basalt/models/qwen4exp/kernels/kv_stream.hpp.
 #include "basalt/core/capture_gate.hpp"
 #include "basalt/core/device_copy.hpp"
+#include "basalt/kernels/pdl.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_stream.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_k8v5.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_q4.hpp"
@@ -199,6 +200,8 @@ __device__ void resolve_block(const KvStreamMap& m, const int32_t* __restrict__ 
 
 __global__ void __launch_bounds__(RT) resolve_kernel(KvStreamMap m, const int32_t* __restrict__ ids,
                                                      const int32_t* __restrict__ steps, int n_q, int cap, int page_size) {
+    pdl_launch_dependents();   // its copy starts early and waits
+    pdl_wait();
     resolve_block(m, ids, steps, n_q, cap, page_size);
 }
 
@@ -216,12 +219,17 @@ __device__ void copy_misses(const KvStreamMap& m, const Runs& r, int blk, int nb
     }
 }
 
-__global__ void copy_kernel(KvStreamMap m, Runs r) { copy_misses(m, r, blockIdx.x, gridDim.x); }
+__global__ void copy_kernel(KvStreamMap m, Runs r) {
+    pdl_wait();
+    copy_misses(m, r, blockIdx.x, gridDim.x);
+}
 
 // The sealed cache's resolve: the blocks of the selected cells in [sink, *sealed).
 __global__ void __launch_bounds__(RT) resolve_sealed_kernel(KvHostPools host, const int32_t* __restrict__ ids,
                                                             const int32_t* __restrict__ steps, int n_q, int cap,
                                                             int sink_cells) {
+    pdl_launch_dependents();   // its copy starts early and waits
+    pdl_wait();
     resolve_block(host.cache, ids, steps, n_q, cap, seal::BLOCK, sink_cells, *host.sealed, SEALED_MAX_REF,
                   host.cache_live());
 }
@@ -242,12 +250,17 @@ __device__ void copy_sealed(const KvHostPools& host, int blk, int nblk) {
     }
 }
 
-__global__ void copy_sealed_kernel(KvHostPools host) { copy_sealed(host, blockIdx.x, gridDim.x); }
+__global__ void copy_sealed_kernel(KvHostPools host) {
+    pdl_wait();
+    copy_sealed(host, blockIdx.x, gridDim.x);
+}
 
 // Block j: segment j's rows resolve into its slot's map.  A segment without a slot or rows, or a resident slot (null
 // map), does nothing.  The segments name distinct slots, so no two blocks touch one map.
 __global__ void __launch_bounds__(RT) resolve_seg_kernel(QsaSegTable t, const int32_t* __restrict__ ids,
                                                          const int32_t* __restrict__ steps, int cap, int page_size) {
+    pdl_launch_dependents();   // its copy starts early and waits
+    pdl_wait();
     const QsaSeg sg = t.segs[blockIdx.x];
     if (sg.slot < 0 || sg.len <= 0) return;
     const KvStreamMap m = t.slots[sg.slot].map;
@@ -258,6 +271,7 @@ __global__ void __launch_bounds__(RT) resolve_seg_kernel(QsaSegTable t, const in
 
 // Grid (copy blocks, segments): segment blockIdx.y's misses into its slot's pool.
 __global__ void copy_seg_kernel(QsaSegTable t, QsaShapes s) {
+    pdl_wait();
     const QsaSeg sg = t.segs[blockIdx.y];
     if (sg.slot < 0 || sg.len <= 0) return;
     const QsaSegSlot& sl = t.slots[sg.slot];
@@ -278,6 +292,8 @@ __device__ bool sealed_seg(const QsaSegTable& t, int j, QsaSeg& sg) {
 __global__ void __launch_bounds__(RT) resolve_sealed_seg_kernel(QsaSegTable t, const int32_t* __restrict__ ids,
                                                                 const int32_t* __restrict__ steps, int cap,
                                                                 int page_size) {
+    pdl_launch_dependents();   // its copy starts early and waits
+    pdl_wait();
     QsaSeg sg;
     if (!sealed_seg(t, blockIdx.x, sg)) return;
     const KvHostPools& host = t.slots[sg.slot].host;
@@ -286,6 +302,7 @@ __global__ void __launch_bounds__(RT) resolve_sealed_seg_kernel(QsaSegTable t, c
 }
 
 __global__ void copy_sealed_seg_kernel(QsaSegTable t) {
+    pdl_wait();
     QsaSeg sg;
     if (!sealed_seg(t, blockIdx.y, sg)) return;
     copy_sealed(t.slots[sg.slot].host, blockIdx.x, gridDim.x);
@@ -420,9 +437,10 @@ void kv_stream_resolve(const KvStreamMap& m, const QsaAttnPools& slots, const Kv
                              "slot twice", (long long) m.n_slots, RT);
         std::exit(1);
     }
-    resolve_kernel<<<1, RT, 0, (cudaStream_t) stream>>>(m, ids, steps, (int) n_q, (int) cap, (int) s.page_size);
+    PdlScope pz(true);   // each resolve after the selection, its copy linked to it
+    launch_pdl(resolve_kernel, dim3(1), dim3(RT), 0, (cudaStream_t) stream, m, ids, steps, (int) n_q, (int) cap, (int) s.page_size);
     check("resolve");
-    copy_kernel<<<96, 128, 0, (cudaStream_t) stream>>>(m, runs_of(slots, host, fmt, s));
+    launch_pdl(copy_kernel, dim3(96), dim3(128), 0, (cudaStream_t) stream, m, runs_of(slots, host, fmt, s));
     check("copy");
 }
 
@@ -435,36 +453,39 @@ void kv_stream_resolve_seg(const QsaSegTable& t, const int32_t* ids, const int32
         std::exit(1);
     }
     // the slots' pool sizes live in the device table: the caller holds every streamed slot to kKvStreamMinSlots
-    resolve_seg_kernel<<<t.n_seg, RT, 0, (cudaStream_t) stream>>>(t, ids, steps, (int) cap, (int) s.page_size);
+    PdlScope pz(true);   // each resolve after the selection, its copy linked to it
+    launch_pdl(resolve_seg_kernel, dim3(t.n_seg), dim3(RT), 0, (cudaStream_t) stream, t, ids, steps, (int) cap, (int) s.page_size);
     check("resolve seg");
-    copy_seg_kernel<<<dim3(96, (unsigned) t.n_seg), 128, 0, (cudaStream_t) stream>>>(t, s);
+    launch_pdl(copy_seg_kernel, dim3(96, (unsigned) t.n_seg), dim3(128), 0, (cudaStream_t) stream, t, s);
     check("copy seg");
 }
 
 void kv_seal_cache_resolve(const KvHostPools& host, const int32_t* ids, const int32_t* steps, int64_t n_q, int64_t cap,
                            const QsaShapes& s, void* stream) {
     if (n_q <= 0 || host.cache.page_table == nullptr) return;
-    resolve_sealed_kernel<<<1, RT, 0, (cudaStream_t) stream>>>(host, ids, steps, (int) n_q, (int) cap,
-                                                              host.sink_blocks * (int) s.page_size);
+    PdlScope pz(true);   // each resolve after the selection, its copy linked to it
+    launch_pdl(resolve_sealed_kernel, dim3(1), dim3(RT), 0, (cudaStream_t) stream, host, ids, steps, (int) n_q, (int) cap,
+               host.sink_blocks * (int) s.page_size);
     check("resolve sealed");
     if (g_trace.buf != nullptr) {
         trace_kernel<<<1, RT, 0, (cudaStream_t) stream>>>(g_trace, host, ids, steps, (int) n_q, (int) cap, (int) s.page_size);
         check("trace");
     }
-    copy_sealed_kernel<<<96, 128, 0, (cudaStream_t) stream>>>(host);   // (a host store's blocks lie end to end)
+    launch_pdl(copy_sealed_kernel, dim3(96), dim3(128), 0, (cudaStream_t) stream, host);   // (a host store's blocks lie end to end)
     check("copy sealed");
 }
 
 void kv_seal_cache_resolve_seg(const QsaSegTable& t, const int32_t* ids, const int32_t* steps, int64_t cap,
                                const QsaShapes& s, void* stream) {
     if (t.n_seg <= 0) return;
-    resolve_sealed_seg_kernel<<<t.n_seg, RT, 0, (cudaStream_t) stream>>>(t, ids, steps, (int) cap, (int) s.page_size);
+    PdlScope pz(true);   // each resolve after the selection, its copy linked to it
+    launch_pdl(resolve_sealed_seg_kernel, dim3(t.n_seg), dim3(RT), 0, (cudaStream_t) stream, t, ids, steps, (int) cap, (int) s.page_size);
     check("resolve sealed seg");
     if (g_trace.buf != nullptr) {
         trace_seg_kernel<<<t.n_seg, RT, 0, (cudaStream_t) stream>>>(g_trace, t, ids, steps, (int) cap, (int) s.page_size);
         check("trace seg");
     }
-    copy_sealed_seg_kernel<<<dim3(96, (unsigned) t.n_seg), 128, 0, (cudaStream_t) stream>>>(t);
+    launch_pdl(copy_sealed_seg_kernel, dim3(96, (unsigned) t.n_seg), dim3(128), 0, (cudaStream_t) stream, t);
     check("copy sealed seg");
 }
 
