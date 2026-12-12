@@ -2518,7 +2518,9 @@ void HC_FUSED_READ(const HcFusedArgs& a, void* stream) {
         hc_fused_read_wide(a, stream);
         return;
     }
-    if (a.i8_down == nullptr && a.i8_up == nullptr && a.pub_ctr == nullptr && a.T <= kHcMaxWindow) {
+    // off unless BASALT_HC8_WIDE=1: upstream measured it on no window, and 9..16 token windows (12 slots) ran the tile loop below
+    static const bool hc8_wide = [] { const char* e = std::getenv("BASALT_HC8_WIDE"); return e != nullptr && e[0] == '1'; }();
+    if (hc8_wide && a.i8_down == nullptr && a.i8_up == nullptr && a.pub_ctr == nullptr && a.T <= kHcMaxWindow) {
         hc_fused_read_wide_hc8(a, stream);
         return;
     }
