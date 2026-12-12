@@ -103,7 +103,7 @@ bool QfnEngine::home_given_up(int64_t live, std::string& e, uint64_t backup_byte
 }
 
 // The KV or a graph is about to shrink the cache to `keep` bytes: the RAM copy's space grows by what the cache has
-// given up, so the half-size cap on the second copies (set_backup_cap) does not end with those experts read from the
+// given up, so the limit on the second copies (set_backup_keep) does not end with those experts read from the
 // files.  RAM that cannot take it keeps the experts that have no copy, and failing that the shrink goes on as before.
 void QfnEngine::backup_follow(int64_t keep) {
     if (srcp != &src || !src.complement_ready() || o.resident_budget != 0 || multi_gpu || peer.valid()) return;

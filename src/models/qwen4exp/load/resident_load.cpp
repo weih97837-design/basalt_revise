@@ -93,13 +93,16 @@ int resident_load(Context& context) {
                                   (double) (o.resident_budget > 0 ? std::min(o.resident_budget, room) : room) / kGiB);
             }
         }
-        // Without a RAM budget of the user's, the second copies of GPU-held experts take at most half of the experts'
-        // size, in whole GiB; the experts no GPU holds come on top.
+        // Without a RAM budget of the user's, the second copies of GPU-held experts are those a prompt's largest chunk
+        // borrows; what the elastic KV or a graph takes from the cache later gets its copy then (backup_follow).  A
+        // layer split or a peer card has no such copy later, so the KV's tail is kept from the start there.
+        const bool homes_follow = o.resident_budget == 0 && stages.empty() && !peer.valid();
         if (o.resident_budget == 0) {
-            const uint64_t backup = std::max<uint64_t>(1, (expert_total_bytes + (1ull << 30)) >> 31) << 30;
-            src.set_backup_cap(backup, kv_tail_slots);
-            basalt::log::info("basalt generate", "RAM copies of GPU-held experts: at most %llu GiB (half of %.1f GiB of "
-                                 "experts)", (unsigned long long) (backup >> 30), (double) expert_total_bytes / 1073741824.0);
+            const int64_t chunk = o.prefill_auto ? std::min<int64_t>(auto_ceiling, kMaxAutoChunk) : o.prefill_chunk;
+            const int64_t loan = chunk > 0 ? std::min<int64_t>(serve_loans::lend_slots(xcache, g, ss, chunk), xcache.slots()) : 0;
+            src.set_backup_keep(homes_follow ? loan : std::max(loan, kv_tail_slots));
+            basalt::log::info("basalt generate", "RAM copies of GPU-held experts: the prompt path's loan (%lld slots) and "
+                                 "the free places; more as the cache gives slots up", (long long) loan);
         }
         std::vector<std::pair<int32_t, int32_t>> gpu_only = peer_only;
         gpu_only.insert(gpu_only.end(), stage_held.begin(), stage_held.end());
@@ -126,7 +129,7 @@ int resident_load(Context& context) {
             // Allow the backed slots plus a fixed amount of file reading per prompt.  Those reads are evictable page
             // cache that the refill passes through once, so two chunks' worth are funded; the read-time cap
             // (kMaxAutoChunk) bounds the chunk, so the ceiling stops there too.
-            const int64_t allow = std::max<int64_t>(0, src.resident_lent_slots() - kv_tail_slots) +
+            const int64_t allow = std::max<int64_t>(0, src.resident_lent_slots() - (homes_follow ? 0 : kv_tail_slots)) +
                                   (int64_t) (2 * basalt::platform::kPromptFileReadBytes / std::max<uint64_t>(1, basalt::kernels::cpu::expert_layout().max_blob));
             const auto funded = [&](int64_t t) { return serve_loans::lend_slots(xcache, g, ss, t) <= allow; };
             const int64_t cap = std::min<int64_t>(auto_ceiling, kMaxAutoChunk);

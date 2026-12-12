@@ -87,10 +87,9 @@ int64_t choose_resident_room(const std::vector<uint64_t>& slot_bytes, uint64_t b
 /// and the budget keeps the hottest experts it holds with no lend region.
 uint64_t budget_lend_room(uint64_t budget_bytes, uint64_t complement_bytes);
 
-/// The RAM the compact copy may reach when its copies of GPU-held experts are capped: the experts no GPU holds (`base`)
-/// plus at most `cap` of copies and free places, never less than `floor` (the KV's tail and the places) and never more
-/// than `room`.  `cap` 0: no cap.
-uint64_t backup_budget(uint64_t base, uint64_t cap, uint64_t floor, uint64_t room);
+/// The RAM the compact copy may reach when its copies of GPU-held experts are limited: the experts no GPU holds
+/// (`base`) plus `floor` of copies and free places, never more than `room`.
+uint64_t backup_budget(uint64_t base, uint64_t floor, uint64_t room);
 
 /// The adaptive tier swapped `in` into a GPU slot and `out` out of it: `out` takes `in`'s place in the compact copy
 /// (the caller copies out's bytes there).  False, and nothing changed, unless `in` is in the copy and `out` is not.
@@ -335,13 +334,10 @@ public:
     // place joins the free ones (`spare_release`) once it is resident on the GPU: no host copy, no exchange buffer.
     // Call between verify windows (the pool reads the offsets during one).
     void set_spares(int64_t n) { spares_want_ = n; }
-    /// Caps the RAM copy's second copies (experts a GPU slot holds, and the free places) at `bytes` beyond the experts
-    /// no GPU holds, so a card that holds every expert does not keep nearly all of them in RAM too.  The last
-    /// `keep_slots` slots (the KV's tail, taken back at run time) are kept even past the cap.  0 bytes: no cap.
-    void set_backup_cap(uint64_t bytes, int64_t keep_slots) {
-        backup_cap_ = bytes;
-        backup_keep_slots_ = keep_slots;
-    }
+    /// Limits the RAM copy's second copies (experts a GPU slot holds) to those of the last `slots` slots - the ones a
+    /// prompt borrows - beside the free places, so a card that holds every expert does not keep them all in RAM too.
+    /// An engine that shrinks its cache asks for homes then (homes_take).  Negative: no limit.
+    void set_backup_keep(int64_t slots) { backup_keep_slots_ = slots; }
     int64_t spares_free() const { return (int64_t) spare_free_.size(); }
     /// A free place for `layer`'s blob (its host address; `off` its offset), or nullptr.
     uint8_t* spare_take(int64_t layer, uint64_t& off);
@@ -490,8 +486,7 @@ private:
     int64_t xstage_cap_ = 0;
     uint64_t xstage_blob_ = 0;
     int64_t exchanges_ = 0;
-    uint64_t backup_cap_ = 0;
-    int64_t backup_keep_slots_ = 0;
+    int64_t backup_keep_slots_ = -1;
     int64_t spares_want_ = 0;
     std::vector<std::pair<uint64_t, uint64_t>> spare_free_;   // (offset, bytes) of free places
     std::atomic<int64_t> file_reads_{0};
