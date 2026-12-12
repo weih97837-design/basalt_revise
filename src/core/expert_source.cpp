@@ -146,9 +146,9 @@ uint64_t budget_lend_room(uint64_t budget_bytes, uint64_t complement_bytes) {
     return budget_bytes > 0 && budget_bytes >= complement_bytes ? budget_bytes : 0;
 }
 
-uint64_t backup_budget(uint64_t base, uint64_t cap, uint64_t floor, uint64_t room) {
-    if (cap == 0 || base >= room) return room;
-    return base + std::min(std::max(cap, floor), room - base);
+uint64_t backup_budget(uint64_t base, uint64_t floor, uint64_t room) {
+    if (base >= room) return room;
+    return base + std::min(floor, room - base);
 }
 
 bool exchange_cache_complement(std::vector<uint64_t>& offsets, size_t in, size_t out) {
@@ -651,11 +651,11 @@ bool FileExpertSource::plan_cache_complement(
             return false;
         }
         budget = std::min(ram_tier_room(physical, headroom_bytes, pin), lend_cap);
-        if (lend && backup_cap_ > 0) {   // (set_backup_cap: `bytes` is still the experts no GPU holds)
+        if (lend && backup_keep_slots_ >= 0) {   // (set_backup_keep: `bytes` is still the experts no GPU holds)
             uint64_t floor = spare_bytes;
             for (int64_t s = std::max(lend_from_slot, n_slots - backup_keep_slots_); s < n_slots; ++s)
                 floor += slot_bytes[(size_t) s];
-            budget = detail::backup_budget(bytes, backup_cap_, floor, budget);
+            budget = detail::backup_budget(bytes, floor, budget);
         }
         if (bytes > budget) {
             char message[320];

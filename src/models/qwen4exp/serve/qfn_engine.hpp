@@ -462,7 +462,8 @@ private:
     void make_view(basalt::core::SessionState& v, int b, size_t stage = 0);
     int32_t loan_plan(int64_t live, int64_t& chunk);
     void relend();
-    bool home_given_up(int64_t live, std::string& e);
+    bool home_given_up(int64_t live, std::string& e, uint64_t backup_bytes = 0);
+    void backup_follow(int64_t keep);
     bool vram_command(const std::string& cmd, std::string& e, bool for_sleep, std::string* reply = nullptr);
     int64_t cache_floor_slots();
     int64_t kv_ceiling();

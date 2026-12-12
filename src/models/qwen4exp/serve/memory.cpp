@@ -5,6 +5,8 @@
 #include "qfn_engine.hpp"
 
 #include "basalt/core/host_plan.hpp"
+#include <algorithm>
+#include <functional>
 
 namespace basalt::models::qwen4exp::serve {
 
@@ -39,7 +41,9 @@ void QfnEngine::relend() {   // the prompt path's loan: the end of the slots lef
 // The resident RAM mode holds only the experts no slot holds, so an expert in a slot about to go has no RAM
 // copy: it is copied from its slot into a RAM home first and read from there like the compact copy's.  Refused
 // (nothing copied) when the RAM above the floor cannot take them.  `live`: the slots that stay.
-bool QfnEngine::home_given_up(int64_t live, std::string& e) {
+// `backup_bytes`: the RAM homes reach at least this; past the experts that need one, the experts in the slots that
+// would go next (from the end down) get theirs too.
+bool QfnEngine::home_given_up(int64_t live, std::string& e, uint64_t backup_bytes) {
     if (!src.complement_ready()) return true;
     // the slots the loan will overwrite keep a RAM copy too, so a prompt never costs a file read
     int64_t from = live;
@@ -54,6 +58,22 @@ bool QfnEngine::home_given_up(int64_t live, std::string& e) {
         if (host_res[i] >= from && !src.has_resident(layer, ex)) {
             give.emplace_back((int32_t) layer, (int32_t) ex);
             slots.push_back(host_res[i]);
+        }
+    }
+    uint64_t held = src.homes_bytes();
+    for (const auto& [l, ex] : give) held += (uint64_t) basalt::kernels::cpu::expert_layout().blob_bytes(l);
+    if (backup_bytes > held) {
+        std::vector<std::pair<int32_t, size_t>> next;   // (slot, entry)
+        for (size_t i = 0; i < host_res.size(); ++i)
+            if (host_res[i] >= 0 && host_res[i] < from &&
+                !src.has_resident((int64_t) i / g.n_expert, (int64_t) i % g.n_expert))
+                next.emplace_back(host_res[i], i);
+        std::sort(next.begin(), next.end(), std::greater<std::pair<int32_t, size_t>>());
+        for (const auto& [slot, i] : next) {
+            if (held >= backup_bytes) break;
+            give.emplace_back((int32_t) (i / (size_t) g.n_expert), (int32_t) (i % (size_t) g.n_expert));
+            slots.push_back(slot);
+            held += (uint64_t) basalt::kernels::cpu::expert_layout().blob_bytes(give.back().first);
         }
     }
     if (give.empty()) return true;
@@ -77,9 +97,23 @@ bool QfnEngine::home_given_up(int64_t live, std::string& e) {
         return false;
     }
     src.homes_commit();
-    basalt::log::info("basalt serve", "VRAM: %zu experts moved from the cache to RAM (%.0f MiB held)", give.size(),
+    basalt::log::info("basalt serve", "VRAM: %zu experts copied from the cache to RAM (%.0f MiB held)", give.size(),
                  (double) src.homes_bytes() / 1048576.0);
     return true;
+}
+
+// The KV or a graph is about to shrink the cache to `keep` bytes: the RAM copy's space grows by what the cache has
+// given up, so the limit on the second copies (set_backup_keep) does not end with those experts read from the
+// files.  RAM that cannot take it keeps the experts that have no copy, and failing that the shrink goes on as before.
+void QfnEngine::backup_follow(int64_t keep) {
+    if (srcp != &src || !src.complement_ready() || o.resident_budget != 0 || multi_gpu || peer.valid()) return;
+    const int64_t live = xcache.slots_after_shrink(keep);
+    const uint64_t gone = (uint64_t) std::max<int64_t>(0, xcache.full_bytes() - keep);
+    std::string e, again;
+    if (home_given_up(live, e, gone)) return;
+    const bool needed = home_given_up(live, again);
+    basalt::log::warn("basalt serve", "RAM copy: not grown with the cache's shrink: %s%s", e.c_str(),
+                      needed ? "" : "; some experts will be read from the files");
 }
 
 // `for_sleep` (SLEEP and WAKE): the cache goes to its smallest size and comes back to the same placement, with no
@@ -127,7 +161,12 @@ bool QfnEngine::vram_command(const std::string& cmd, std::string& e, bool for_sl
             keep = floor_b;
             note = " (the cache keeps its smallest size: the prompt path's buffers)";
         }
-        if (!home_given_up(xcache.slots_after_shrink(keep), e)) { e = "VRAM: " + e + " (nothing changed)"; return false; }
+        const uint64_t gone = o.resident_budget != 0 ? 0 : (uint64_t) std::max<int64_t>(0, xcache.full_bytes() - keep);
+        std::string more;
+        if (!home_given_up(xcache.slots_after_shrink(keep), more, gone) && !home_given_up(xcache.slots_after_shrink(keep), e)) {
+            e = "VRAM: " + e + " (nothing changed)";
+            return false;
+        }
         // the homes are committed by now: whatever the shrink left or took is followed from the cache itself
         const bool shrunk = xcache.shrink(keep, e);
         const int64_t live = xcache.slots();

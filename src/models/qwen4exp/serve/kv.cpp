@@ -419,6 +419,7 @@ bool QfnEngine::kv_fit(basalt::core::SessionState& s, int64_t cells, std::string
         const int64_t cache_before = xcache.mapped_bytes();
         if (keep >= cache_before) return fail_room();
         if (kv_keep_routed && !move_routed_below(xcache.slots_after_shrink(keep), "elastic KV", e)) return false;
+        backup_follow(keep);
         if (!xcache.shrink(keep, e)) return false;
         if (xcache.mapped_bytes() >= cache_before) return fail_room();
         const int64_t live = xcache.slots();
@@ -495,6 +496,7 @@ bool QfnEngine::graph_room(uint64_t bytes, std::string& e, const char* what, con
         return false;
     }
     if (kv_keep_routed && !move_routed_below(xcache.slots_after_shrink(keep), what, e)) return false;
+    backup_follow(keep);
     if (!xcache.shrink(keep, e)) return false;
     const int64_t live = xcache.slots();
     std::vector<int32_t> off;
